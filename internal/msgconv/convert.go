@@ -15,6 +15,8 @@ import (
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
 
+	"github.com/cloud-in-a-bottle/bottled-bridge-core/localmx"
+
 	"github.com/cloud-in-a-bottle/bottled-signal-client/internal/signalid"
 )
 
@@ -46,6 +48,14 @@ type Sticker struct {
 }
 
 // Message is what a Signal message shows, whatever it came from.
+// The forms of Signal's own data kept beside what the bridge converted it into (see localmx.Native).
+const (
+	// A signal-cli receive envelope, as signal-cli sent it.
+	NativeEnvelope = "signal-cli/envelope"
+	// A ChatItem from a Signal backup, as protobuf JSON.
+	NativeBackupItem = "signal-backup/chat-item"
+)
+
 type Message struct {
 	Body        string
 	Ranges      []BodyRange
@@ -63,6 +73,8 @@ type Message struct {
 	SentAt time.Time
 	// A notice in place of content this app doesn't show (eg a payment), shown as a notice.
 	Notice string
+	// What the message was converted from (a signal-cli envelope, a backup's chat item), kept beside it.
+	Native *localmx.Native
 }
 
 // IsEmpty reports whether there is nothing to show, eg a profile key update.
@@ -121,6 +133,9 @@ func Convert(m *Message, person func(aci string) Person) *bridgev2.ConvertedMess
 	}
 	if eventType != event.EventSticker {
 		out.MergeCaption()
+	}
+	if m.Native != nil && len(out.Parts) > 0 {
+		out.Parts[0].Extra = map[string]any{localmx.NativeKey: *m.Native}
 	}
 	return out
 }

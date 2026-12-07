@@ -120,7 +120,7 @@ func TestImportBackup(t *testing.T) {
 	}
 
 	group := h.Messages(signaltest.GroupKey())
-	if len(group) != 3 || group[1].Body != "@Alice bring snacks" || !strings.Contains(group[1].FormattedBody, "<strong>bring</strong>") {
+	if len(group) != 3 || group[1].Body != "@Alice *bring* snacks" || !strings.Contains(group[1].FormattedBody, "<strong>bring</strong>") {
 		t.Fatalf("group: %+v", group)
 	}
 	if group[1].Quote == nil || group[1].Quote.MessageID != group[0].ID {

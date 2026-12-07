@@ -10,6 +10,9 @@ import (
 	"maunium.net/go/mautrix/bridgev2/networkid"
 	"maunium.net/go/mautrix/bridgev2/simplevent"
 
+	"github.com/cloud-in-a-bottle/bottled-bridge-core/localmx"
+
+	"github.com/cloud-in-a-bottle/bottled-signal-client/internal/msgconv"
 	"github.com/cloud-in-a-bottle/bottled-signal-client/internal/signalcli"
 	"github.com/cloud-in-a-bottle/bottled-signal-client/internal/signalid"
 )
@@ -39,17 +42,21 @@ func (cl *Client) handleReceive(ctx context.Context, r signalcli.Receive) {
 		}
 		return
 	}
+	var native *localmx.Native
+	if r.RawEnvelope != nil {
+		native = &localmx.Native{Type: msgconv.NativeEnvelope, Content: r.RawEnvelope}
+	}
 	switch {
 	case env.TypingMessage != nil:
 		cl.handleTyping(sender, env.TypingMessage)
 	case env.ReceiptMessage != nil:
 		cl.handleReceipt(ctx, sender, env.ReceiptMessage)
 	case env.DataMessage != nil:
-		cl.handleData(ctx, sender, cl.chatOf(env.DataMessage, sender), env.DataMessage)
+		cl.handleData(ctx, sender, cl.chatOf(env.DataMessage, sender), env.DataMessage, native)
 	case env.EditMessage != nil && env.EditMessage.DataMessage != nil:
-		cl.handleEdit(sender, cl.chatOf(env.EditMessage.DataMessage, sender), env.EditMessage)
+		cl.handleEdit(sender, cl.chatOf(env.EditMessage.DataMessage, sender), env.EditMessage, native)
 	case env.SyncMessage != nil:
-		cl.handleSync(ctx, env.SyncMessage)
+		cl.handleSync(ctx, env.SyncMessage, native)
 	}
 }
 
@@ -61,7 +68,8 @@ func (cl *Client) chatOf(d *signalcli.DataMessage, dmWith string) networkid.Port
 	return signalid.DMPortalKey(dmWith, cl.login.ID)
 }
 
-func (cl *Client) handleSync(ctx context.Context, sync *signalcli.SyncMessage) {
+// native is the envelope the sync message came in, kept beside what it's converted into.
+func (cl *Client) handleSync(ctx context.Context, sync *signalcli.SyncMessage, native *localmx.Native) {
 	if sent := sync.SentMessage; sent != nil {
 		dest := sent.DestinationUUID
 		if sent.DestinationNumber == cl.acct.Number {
@@ -74,9 +82,9 @@ func (cl *Client) handleSync(ctx context.Context, sync *signalcli.SyncMessage) {
 		}
 		data := &sent.DataMessage
 		if sent.EditMessage != nil && sent.EditMessage.DataMessage != nil {
-			cl.handleEdit(cl.aci, cl.chatOf(sent.EditMessage.DataMessage, dest), sent.EditMessage)
+			cl.handleEdit(cl.aci, cl.chatOf(sent.EditMessage.DataMessage, dest), sent.EditMessage, native)
 		} else if dest != "" || data.GroupInfo != nil {
-			cl.handleData(ctx, cl.aci, cl.chatOf(data, dest), data)
+			cl.handleData(ctx, cl.aci, cl.chatOf(data, dest), data, native)
 		}
 	}
 	if len(sync.ReadMessages) > 0 {
@@ -148,7 +156,7 @@ func (cl *Client) dispatchReceipts(ctx context.Context, sender string, evtType b
 	}
 }
 
-func (cl *Client) handleEdit(sender string, chat networkid.PortalKey, e *signalcli.EditMessage) {
+func (cl *Client) handleEdit(sender string, chat networkid.PortalKey, e *signalcli.EditMessage, native *localmx.Native) {
 	data := e.DataMessage
 	cl.login.QueueRemoteEvent(&simplevent.Message[*signalcli.DataMessage]{
 		EventMeta: simplevent.EventMeta{
@@ -164,12 +172,12 @@ func (cl *Client) handleEdit(sender string, chat networkid.PortalKey, e *signalc
 		ID:            signalid.MessageID(sender, data.Timestamp),
 		TargetMessage: signalid.MessageID(sender, e.TargetSentTimestamp),
 		ConvertEditFunc: func(ctx context.Context, portal *bridgev2.Portal, intent bridgev2.MatrixAPI, existing []*database.Message, data *signalcli.DataMessage) (*bridgev2.ConvertedEdit, error) {
-			return cl.convertEdit(ctx, portal, intent, existing, sender, data)
+			return cl.convertEdit(ctx, portal, intent, existing, sender, data, native)
 		},
 	})
 }
 
-func (cl *Client) handleData(ctx context.Context, sender string, chat networkid.PortalKey, d *signalcli.DataMessage) {
+func (cl *Client) handleData(ctx context.Context, sender string, chat networkid.PortalKey, d *signalcli.DataMessage, native *localmx.Native) {
 	meta := simplevent.EventMeta{
 		PortalKey: chat,
 		Sender:    cl.sender(sender),
@@ -180,7 +188,7 @@ func (cl *Client) handleData(ctx context.Context, sender string, chat networkid.
 	}
 	switch {
 	case d.Reaction != nil:
-		cl.handleReaction(meta, d.Reaction)
+		cl.handleReaction(meta, d.Reaction, native)
 	case d.RemoteDelete != nil:
 		meta.Type = bridgev2.RemoteEventMessageRemove
 		cl.login.QueueRemoteEvent(&simplevent.MessageRemove{
@@ -212,10 +220,18 @@ func (cl *Client) handleData(ctx context.Context, sender string, chat networkid.
 			Data:      d,
 			ID:        signalid.MessageID(sender, d.Timestamp),
 			ConvertMessageFunc: func(ctx context.Context, portal *bridgev2.Portal, intent bridgev2.MatrixAPI, data *signalcli.DataMessage) (*bridgev2.ConvertedMessage, error) {
-				return cl.convertMessage(ctx, portal, intent, sender, data), nil
+				return cl.convertMessage(ctx, portal, intent, sender, data, native), nil
 			},
 		})
 	}
+}
+
+// nativeExtra is the extra content that carries an event's native form, if it has one.
+func nativeExtra(native *localmx.Native) map[string]any {
+	if native == nil {
+		return nil
+	}
+	return map[string]any{localmx.NativeKey: *native}
 }
 
 func hasContent(d *signalcli.DataMessage) bool {
@@ -223,7 +239,7 @@ func hasContent(d *signalcli.DataMessage) bool {
 		d.PollCreate != nil || d.Payment != nil || d.GroupCallUpdate != nil || d.ViewOnce
 }
 
-func (cl *Client) handleReaction(meta simplevent.EventMeta, r *signalcli.Reaction) {
+func (cl *Client) handleReaction(meta simplevent.EventMeta, r *signalcli.Reaction, native *localmx.Native) {
 	if !signalid.IsACI(r.TargetAuthorUUID) {
 		return
 	}
@@ -235,6 +251,7 @@ func (cl *Client) handleReaction(meta simplevent.EventMeta, r *signalcli.Reactio
 		EventMeta:     meta,
 		TargetMessage: signalid.MessageID(r.TargetAuthorUUID, r.TargetSentTimestamp),
 		Emoji:         r.Emoji,
+		ExtraContent:  nativeExtra(native),
 	})
 }
 

@@ -156,10 +156,7 @@ func (e *export) standard(ctx context.Context, m store.ExportMessage) *backuppb.
 	if m.Body == "" && len(m.Attachments) == 0 {
 		return nil
 	}
-	std := &backuppb.StandardMessage{Reactions: e.reactions(m)}
-	if m.Body != "" {
-		std.Text = &backuppb.Text{Body: truncate(m.Body)}
-	}
+	std := &backuppb.StandardMessage{Reactions: e.reactions(m), Text: text(m)}
 	for _, a := range m.Attachments {
 		ma := &backuppb.MessageAttachment{Pointer: e.pointer(ctx, a), WasDownloaded: a.Status == "present"}
 		if a.IsVoiceNote {
@@ -187,7 +184,7 @@ func (e *export) standard(ctx context.Context, m store.ExportMessage) *backuppb.
 				if url == "" {
 					url = p.MatchedURL
 				}
-				if url == "" || !strings.Contains(m.Body, url) {
+				if url == "" || !strings.Contains(std.GetText().GetBody(), url) {
 					continue
 				}
 				lp := &backuppb.LinkPreview{Url: url}

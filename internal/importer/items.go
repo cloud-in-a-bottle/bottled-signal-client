@@ -3,12 +3,14 @@ package importer
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"strings"
 	"time"
 
 	"github.com/rs/zerolog"
+	"google.golang.org/protobuf/encoding/protojson"
 	"maunium.net/go/mautrix/bridgev2"
 
 	"github.com/cloud-in-a-bottle/bottled-bridge-core/bridge"
@@ -84,6 +86,12 @@ func (r *run) convert(ctx context.Context, author recipient, item *backuppb.Chat
 	}
 	if m.IsEmpty() {
 		return nil
+	}
+	native, err := protojson.Marshal(item)
+	if err != nil {
+		zerolog.Ctx(ctx).Warn().Err(err).Msg("Couldn't keep a chat item as the backup had it")
+	} else {
+		m.Native = &localmx.Native{Type: msgconv.NativeBackupItem, Content: json.RawMessage(native)}
 	}
 	converted := msgconv.Convert(m, r.person)
 	if converted.Disappear.Type != "" && item.ExpireStartDate != nil {

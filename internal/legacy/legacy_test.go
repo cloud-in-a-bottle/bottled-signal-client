@@ -112,7 +112,7 @@ func TestMigratePreviousVersion(t *testing.T) {
 	for _, m := range msgs {
 		lines = append(lines, m.Kind+":"+m.Body)
 	}
-	want := "message:@Bob look|message:nice|message:version two|message:|message:|update:set messages to disappear after 1 day"
+	want := "message:@Bob *look*|message:nice|message:version two|message:|message:|update:set messages to disappear after 1 day"
 	if strings.Join(lines, "|") != want {
 		t.Fatalf("messages:\n%s\nwant\n%s", strings.Join(lines, "|"), want)
 	}

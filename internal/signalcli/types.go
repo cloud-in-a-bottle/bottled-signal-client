@@ -3,11 +3,15 @@ package signalcli
 // The shapes of signal-cli's JSON output, as of 0.14.9 (src/main/java/org/asamk/signal/json). Fields signal-cli marks
 // deprecated (eg "source", "author") are left out in favour of their Number/Uuid replacements.
 
+import "encoding/json"
+
 // Receive is the payload of a "receive" notification.
 type Receive struct {
 	Account   string    `json:"account"`
 	Envelope  *Envelope `json:"envelope"`
 	Exception *Error    `json:"exception"`
+	// The envelope exactly as signal-cli sent it, with the fields Envelope doesn't model.
+	RawEnvelope json.RawMessage `json:"-"`
 }
 
 type Error struct {
@@ -28,6 +32,23 @@ type Envelope struct {
 	SyncMessage              *SyncMessage    `json:"syncMessage"`
 	ReceiptMessage           *ReceiptMessage `json:"receiptMessage"`
 	TypingMessage            *TypingMessage  `json:"typingMessage"`
+}
+
+// Content is the data message an envelope carries: its own, an edit's, or one the account sent from another device.
+func (e *Envelope) Content() *DataMessage {
+	switch {
+	case e.DataMessage != nil:
+		return e.DataMessage
+	case e.EditMessage != nil:
+		return e.EditMessage.DataMessage
+	case e.SyncMessage != nil && e.SyncMessage.SentMessage != nil:
+		if sent := e.SyncMessage.SentMessage; sent.EditMessage != nil {
+			return sent.EditMessage.DataMessage
+		} else {
+			return &sent.DataMessage
+		}
+	}
+	return nil
 }
 
 type DataMessage struct {
