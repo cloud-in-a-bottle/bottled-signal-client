@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -73,10 +74,16 @@ func follow(ctx context.Context, baseURL string, handle func(Receive), connected
 
 func dispatch(raw string, handle func(Receive), log zerolog.Logger) {
 	var r Receive
-	if err := json.Unmarshal([]byte(raw), &r); err != nil {
+	var envelope struct {
+		Envelope json.RawMessage `json:"envelope"`
+	}
+	if err := errors.Join(json.Unmarshal([]byte(raw), &r), json.Unmarshal([]byte(raw), &envelope)); err != nil {
 		// Losing an envelope silently would be worse, but one malformed envelope mustn't stop all the others.
 		log.Error().Err(err).Str("data", truncate(raw, 2000)).Msg("Failed to decode signal-cli event")
 		return
+	}
+	if len(envelope.Envelope) > 0 && string(envelope.Envelope) != "null" {
+		r.RawEnvelope = envelope.Envelope
 	}
 	handle(r)
 }

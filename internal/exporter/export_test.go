@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,6 +17,7 @@ import (
 	"github.com/cloud-in-a-bottle/bottled-signal-client/internal/backup"
 	"github.com/cloud-in-a-bottle/bottled-signal-client/internal/backup/backuppb"
 	"github.com/cloud-in-a-bottle/bottled-signal-client/internal/importer"
+	"github.com/cloud-in-a-bottle/bottled-signal-client/internal/signalcli"
 	"github.com/cloud-in-a-bottle/bottled-signal-client/internal/signaltest"
 )
 
@@ -223,4 +225,57 @@ func TestExportUsesSignalsTimestampForEdits(t *testing.T) {
 		}
 	}
 	t.Fatal("edited message not exported")
+}
+
+// Styles and mentions go back into a backup as Signal's own ranges, from the envelope they came in (also an edit's),
+// not as the stored plain text with *bold* written out.
+func TestExportKeepsSignalsFormatting(t *testing.T) {
+	h := signaltest.New(t)
+	h.WriteAccountFiles()
+	group := signaltest.GroupKey()
+	h.Push(signaltest.Text(signaltest.BobACI, 1_000, "first", signaltest.GroupID))
+	body := "￼ look at this, it's great"
+	h.Push(&signalcli.Envelope{SourceUUID: signaltest.AliceACI, SourceDevice: 1, Timestamp: 2_000, DataMessage: &signalcli.DataMessage{
+		Timestamp:  2_000,
+		Message:    &body,
+		GroupInfo:  &signalcli.GroupInfo{GroupID: signaltest.GroupID, Type: "DELIVER"},
+		Mentions:   []signalcli.Mention{{UUID: signaltest.BobACI, Start: 0, Length: 1}},
+		TextStyles: []signalcli.TextStyle{{Style: "BOLD", Start: 21, Length: 5}},
+	}})
+	edited := "now _italic_"
+	h.Push(signaltest.Text(signaltest.AliceACI, 3_000, "plain", signaltest.GroupID))
+	h.Push(&signalcli.Envelope{SourceUUID: signaltest.AliceACI, SourceDevice: 1, Timestamp: 4_000, EditMessage: &signalcli.EditMessage{
+		TargetSentTimestamp: 3_000,
+		DataMessage: &signalcli.DataMessage{
+			Timestamp: 4_000, Message: &edited, GroupInfo: &signalcli.GroupInfo{GroupID: signaltest.GroupID, Type: "DELIVER"},
+			TextStyles: []signalcli.TextStyle{{Style: "ITALIC", Start: 4, Length: 8}},
+		},
+	}})
+	h.WaitFor(group, func(m []store.Message) bool { return len(m) == 3 && m[2].Body != "plain" })
+	if msgs := h.Messages(group); msgs[1].Body != "@Bob look at this, it's *great*" {
+		t.Fatalf("stored body: %q", msgs[1].Body)
+	}
+
+	zipPath, _ := runExport(t, h)
+	_, frames := readFrames(t, zipPath)
+	texts := map[string]*backuppb.Text{}
+	for _, f := range frames {
+		if text := f.GetChatItem().GetStandardMessage().GetText(); text != nil {
+			texts[text.GetBody()] = text
+		}
+	}
+	styled := texts[body]
+	if styled == nil || len(styled.GetBodyRanges()) != 2 {
+		t.Fatalf("styled message: %+v (all: %v)", styled, slices.Collect(maps.Keys(texts)))
+	}
+	mention, bold := styled.GetBodyRanges()[0], styled.GetBodyRanges()[1]
+	if mention.GetStart() != 0 || mention.GetLength() != 1 || !bytes.Equal(mention.GetMentionAci(), aciBytes(signaltest.BobACI)) {
+		t.Fatalf("mention: %+v", mention)
+	}
+	if bold.GetStart() != 21 || bold.GetLength() != 5 || bold.GetStyle() != backuppb.BodyRange_BOLD {
+		t.Fatalf("bold: %+v", bold)
+	}
+	if e := texts[edited]; e == nil || len(e.GetBodyRanges()) != 1 || e.GetBodyRanges()[0].GetStyle() != backuppb.BodyRange_ITALIC {
+		t.Fatalf("edited message: %+v", e)
+	}
 }

@@ -18,15 +18,18 @@ import (
 	"maunium.net/go/mautrix/bridgev2/networkid"
 	"maunium.net/go/mautrix/event"
 
+	"github.com/cloud-in-a-bottle/bottled-bridge-core/localmx"
+
 	"github.com/cloud-in-a-bottle/bottled-signal-client/internal/msgconv"
 	"github.com/cloud-in-a-bottle/bottled-signal-client/internal/signalcli"
 	"github.com/cloud-in-a-bottle/bottled-signal-client/internal/signalid"
 )
 
 // convertMessage turns a data message into parts, moving its attachments out of signal-cli's directory into the
-// bridge's media store.
-func (cl *Client) convertMessage(ctx context.Context, portal *bridgev2.Portal, intent bridgev2.MatrixAPI, sender string, d *signalcli.DataMessage) *bridgev2.ConvertedMessage {
+// bridge's media store. native is the envelope it came in.
+func (cl *Client) convertMessage(ctx context.Context, portal *bridgev2.Portal, intent bridgev2.MatrixAPI, sender string, d *signalcli.DataMessage, native *localmx.Native) *bridgev2.ConvertedMessage {
 	m := cl.toMessage(ctx, portal, intent, sender, d)
+	m.Native = native
 	converted := msgconv.Convert(m, cl.personLookup(ctx))
 	if converted.Disappear.Type != "" && !d.ViewOnce {
 		// A message's timer is also the chat's, eg when a message arrives from someone who changed it while this
@@ -45,7 +48,7 @@ const (
 // reactions, replies and deletions target that), so every part of the message takes the edit's ID, and a stub keeps
 // the old ID so a repeat of the edit is recognized. Only the text can be edited: the attachments an edit carries again
 // are the original's, which are here already.
-func (cl *Client) convertEdit(ctx context.Context, portal *bridgev2.Portal, intent bridgev2.MatrixAPI, existing []*database.Message, sender string, d *signalcli.DataMessage) (*bridgev2.ConvertedEdit, error) {
+func (cl *Client) convertEdit(ctx context.Context, portal *bridgev2.Portal, intent bridgev2.MatrixAPI, existing []*database.Message, sender string, d *signalcli.DataMessage, native *localmx.Native) (*bridgev2.ConvertedEdit, error) {
 	existing = slices.DeleteFunc(slices.Clone(existing), func(m *database.Message) bool { return m.PartID == editStubPart })
 	if len(existing) == 0 {
 		return nil, fmt.Errorf("%w: edit target was already edited", bridgev2.ErrIgnoringRemoteEvent)
@@ -71,6 +74,8 @@ func (cl *Client) convertEdit(ctx context.Context, portal *bridgev2.Portal, inte
 		}
 		textPart := converted.Parts[len(converted.Parts)-1].ToEditPart(part)
 		textPart.Part = renamed
+		// On the edit event itself (not its new content), where the store looks for it.
+		textPart.TopLevelExtra = nativeExtra(native)
 		edit.ModifiedParts = append(edit.ModifiedParts, textPart)
 	}
 	if existing[0].ID != newID {

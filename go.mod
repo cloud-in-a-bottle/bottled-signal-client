@@ -3,7 +3,7 @@ module github.com/cloud-in-a-bottle/bottled-signal-client
 go 1.27.0
 
 require (
-	github.com/cloud-in-a-bottle/bottled-bridge-core v0.0.0-20261015225256-262cd49dff41
+	github.com/cloud-in-a-bottle/bottled-bridge-core v0.0.0-20261207001232-4797659fe398
 	github.com/google/uuid v1.6.0
 	github.com/makiuchi-d/gozxing v0.1.1
 	github.com/mattn/go-sqlite3 v1.14.52

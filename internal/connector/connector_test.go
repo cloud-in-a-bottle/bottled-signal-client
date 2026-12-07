@@ -114,7 +114,7 @@ func TestFormattingAndReplies(t *testing.T) {
 	}})
 	msgs := h.WaitForMessages(signaltest.GroupKey(), 2)
 	m := msgs[1]
-	if m.Body != "@Bob look at this, it's great" {
+	if m.Body != "@Bob look at this, it's *great*" {
 		t.Fatalf("body: %q", m.Body)
 	}
 	if !strings.Contains(m.FormattedBody, "<strong>great</strong>") || !strings.Contains(m.FormattedBody, ">@Bob</a>") {
