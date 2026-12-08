@@ -1,10 +1,10 @@
 // The "Move history to a phone" section of settings: write everything here as an on-device backup a phone can
-// restore during Signal's setup.
+// restore during Signal's setup. Only when this server is the primary device: a linked one's phone has it all already.
 import { el, formatSize } from "/static/ui.js";
 
 export function settingsSection({ api, on }) {
   const box = el("div");
-  const section = el("section", {},
+  const section = el("section", { hidden: true },
     el("h3", {}, "Move history to a phone"),
     el("p", { class: "hint" }, "Creates an on-device backup (a ", el("code", {}, "SignalBackups"), " folder, zipped) "
       + "that a phone can restore during Signal's setup, with this account's recovery key. ",
@@ -52,7 +52,11 @@ export function settingsSection({ api, on }) {
     show(startButton("Create backup"));
   };
 
-  on("export", render);
-  api("GET", "/api/export").then(render, (err) => show(el("p", { class: "error" }, err.message)));
+  api("GET", "/api/account").then((a) => {
+    if (a.linked) return;
+    section.hidden = false;
+    on("export", render);
+    api("GET", "/api/export").then(render, (err) => show(el("p", { class: "error" }, err.message)));
+  }, () => {});
   return section;
 }

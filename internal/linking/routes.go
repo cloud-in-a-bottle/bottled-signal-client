@@ -43,7 +43,7 @@ func (h *handlers) status(w http.ResponseWriter, r *http.Request) {
 // fail shows the person linking what they can do something about, and signal-cli's refusals as they are.
 func (h *handlers) fail(w http.ResponseWriter, r *http.Request, err error) {
 	var userErr UserError
-	if errors.As(err, &userErr) || errors.Is(err, ErrBusy) || errors.Is(err, ErrNotLoggedIn) ||
+	if errors.As(err, &userErr) || errors.Is(err, ErrBusy) || errors.Is(err, ErrNotLoggedIn) || errors.Is(err, ErrLinked) ||
 		errors.Is(err, signalcli.ErrSecretsUnavailable) || signalcli.IsRPCError(err) {
 		err = web.BadRequest(err.Error())
 	}

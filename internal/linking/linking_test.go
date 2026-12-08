@@ -209,3 +209,18 @@ func TestLinkRefusals(t *testing.T) {
 		t.Fatalf("linking without the keys: %v, %+v", err, m.Status())
 	}
 }
+
+// Only the primary device links devices; a linked server leaves it to the phone.
+func TestLinkedServerDoesntLinkDevices(t *testing.T) {
+	h := signaltest.NewLinked(t)
+	m := newManager(t, h, signaltest.NewServer(t))
+	for _, capabilities := range []string{"", "backup5"} {
+		uri, _ := deviceLink(capabilities)
+		if err := m.Link(h.Ctx, uri); !errors.Is(err, ErrLinked) {
+			t.Fatalf("linking a device (capabilities %q) from a linked server: %v", capabilities, err)
+		}
+	}
+	if calls := h.Daemon.Calls("addDevice"); len(calls) != 0 {
+		t.Fatalf("addDevice calls: %d", len(calls))
+	}
+}

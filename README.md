@@ -1,10 +1,18 @@
 # bottled-signal-client
 
 A Signal messenger client as an OpenHost app. [signal-cli](https://github.com/AsamK/signal-cli) runs inside the
-container as the **primary device** for a phone number; a web chat UI sits on top, and your phone can be linked to it as
-a secondary device. Message history from a phone's on-device backup can be imported, and exported back as one.
+container, either as the **primary device** for a phone number (your phone can then be linked to it as a secondary
+device) or as a **linked device** of the account on your phone, like Signal Desktop. A web chat UI sits on top. Message
+history from a phone's on-device backup can be imported, and (as a primary) exported back as one.
 
 ## using it
+
+The login page offers two ways in. **Register** makes this server the number's primary device: it holds the account,
+and your phone becomes a device linked to it. **Link** makes this server a device linked to your phone, which stays the
+primary. Linking is simpler and keeps the phone in charge; registering means the server keeps working if the phone is
+lost or offline for weeks, at the cost of the phone no longer being the primary.
+
+### as the primary device
 
 1. **Register.** Open the app and choose *Register a phone number*: it asks for the number and whether to send the
    code by text or call, then for a captcha if Signal wants one (solve it at
@@ -29,8 +37,19 @@ a secondary device. Message history from a phone's on-device backup can be impor
    phone re-registers the number). Update notices and messages disappearing within a day are left out, as Signal's
    backup rules require; text styles and mentions go as plain text.
 
-*Log out* (settings) disconnects the bridge from the account but leaves signal-cli registered, so nothing changes for
-your contacts; *Use the account already on this server* picks it back up.
+### as a linked device
+
+1. **Link.** Open the app and choose *Link to your phone*. On the phone, open Signal › Settings › Linked devices ›
+   *Link new device* and scan the QR code (a new one is shown every two minutes until it's scanned). The server gets
+   contacts and groups, and everything from then on, but no past messages.
+2. **Import history**, as for a primary (step 4 above), from an on-device backup made on the phone.
+
+Settings here only have what a linked device can do: the profile name, and importing. The PIN and linked devices are
+managed on the phone, and *Move history to a phone* isn't offered, as the phone has it all already. Unlinking the server
+on the phone signs it out.
+
+*Log out* (settings) disconnects the bridge from the account but leaves signal-cli registered (or linked), so nothing
+changes for your contacts; *Use the account already on this server* picks it back up.
 
 ## how it works
 
@@ -39,16 +58,18 @@ Messenger, WhatsApp and Instagram apps: a [mautrix bridgev2](https://pkg.go.dev/
 bridge whose "Matrix" side is a local message store, with the web UI and the
 [messaging service](https://github.com/cloud-in-a-bottle/messaging-service-spec) on top; see its README. Unlike the
 other apps, whose network connector is one of mautrix's, this one has its own, around signal-cli, because mautrix-signal
-can only be a linked device. What's here:
+can only be a linked device; signal-cli can be either. What's here:
 
 - `internal/signalcli/`: runs `signal-cli daemon` (multi-account mode, so registering works before there's an account;
   `--receive-mode on-connection`, so messages stay queued on Signal's servers while the bridge isn't listening), and
   talks to its HTTP JSON-RPC API and event stream. Registering goes through the CLI, as the native 0.14.9 build can't
   read the JSON-RPC `register` parameters.
-- `internal/connector/`: the bridgev2 network connector. Registration is its login flow (or *existing* takes over an
-  account signal-cli already has); incoming envelopes become the bridge's remote events, and what the UI does becomes
-  signal-cli calls. IDs follow mautrix-signal: people by ACI, chats by the other person's ACI or the group ID, messages
-  by author and sent timestamp (an edited message takes its latest edit's).
+- `internal/connector/`: the bridgev2 network connector. Its login flows are registering, linking (signal-cli's
+  `startLink`/`finishLink`, with the link shown as a QR code), and *existing*, which takes over an account signal-cli
+  already has. Which device signal-cli is (1 is the primary) is read from its account file at login, and kept with the
+  login, so the app can leave out what only a primary can do. Incoming envelopes become the bridge's remote events, and
+  what the UI does becomes signal-cli calls. IDs follow mautrix-signal: people by ACI, chats by the other person's ACI
+  or the group ID, messages by author and sent timestamp (an edited message takes its latest edit's).
 - `internal/msgconv/`: Signal message content (text with mentions and styles, attachments, stickers, quotes, ...)
   as the bridge's message parts, shared by live messages and both importers, so a message is stored the same way
   however it arrives.
@@ -88,6 +109,9 @@ media is removed once viewed, and edits keep their history.
 - Linked devices get the history as it's stored here, so what the exporter leaves out (update notices, text styles
   and mentions) they don't get either. Their attachments are on Signal's CDN, which keeps files for a few weeks: one the
   device hasn't downloaded by then is gone from it (the copy here stays).
+- No message-history transfer to this server when it's linked to a phone: it starts with an empty history.
+  (signal-cli doesn't receive Signal's "link and sync".) Import a backup from the phone instead.
+- A linked device that doesn't connect for about a month is unlinked by Signal.
 - Legacy Android `.backup` files (30-digit passphrase) aren't imported; use an on-device backup instead.
 - Cloud (Signal-hosted) backups can't be imported; they need Signal's servers to decrypt.
 - Not handled: sending stickers, polls (shown as text), payments, stories, calls (no calling at all; call events from

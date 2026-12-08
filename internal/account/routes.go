@@ -66,6 +66,15 @@ func (h *handlers) client(ctx context.Context) (*connector.Client, error) {
 	return login.Client.(*connector.Client), nil
 }
 
+// primary is client, for what only the account's primary device can do.
+func (h *handlers) primary(ctx context.Context) (*connector.Client, error) {
+	cl, err := h.client(ctx)
+	if err == nil && cl.Linked() {
+		return nil, web.BadRequest("this server is a linked device: do that on your phone, the primary device")
+	}
+	return cl, err
+}
+
 // fail shows signal-cli's refusals to the user as they are.
 func (h *handlers) fail(w http.ResponseWriter, r *http.Request, err error) {
 	if signalcli.IsRPCError(err) {
@@ -77,6 +86,8 @@ func (h *handlers) fail(w http.ResponseWriter, r *http.Request, err error) {
 type accountResponse struct {
 	Number string `json:"number"`
 	ACI    string `json:"aci"`
+	// This server is a device linked to the account's phone, not its primary device.
+	Linked bool `json:"linked"`
 }
 
 func (h *handlers) get(w http.ResponseWriter, r *http.Request) {
@@ -85,7 +96,7 @@ func (h *handlers) get(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	web.WriteJSON(w, accountResponse{Number: cl.Account().Number, ACI: cl.ACI()})
+	web.WriteJSON(w, accountResponse{Number: cl.Account().Number, ACI: cl.ACI(), Linked: cl.Linked()})
 }
 
 func (h *handlers) profile(w http.ResponseWriter, r *http.Request) {
@@ -124,7 +135,7 @@ func (h *handlers) pin(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, web.BadRequest("the PIN needs at least 4 characters"))
 		return
 	}
-	cl, err := h.client(r.Context())
+	cl, err := h.primary(r.Context())
 	if err == nil {
 		err = cl.Account().SetPIN(r.Context(), strings.TrimSpace(req.PIN))
 	}
@@ -136,7 +147,7 @@ func (h *handlers) pin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) devices(w http.ResponseWriter, r *http.Request) {
-	cl, err := h.client(r.Context())
+	cl, err := h.primary(r.Context())
 	var devices []signalcli.Device
 	if err == nil {
 		devices, err = cl.Account().Devices(r.Context())
@@ -161,7 +172,7 @@ func (h *handlers) unlink(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, web.BadRequest("invalid device"))
 		return
 	}
-	cl, err := h.client(r.Context())
+	cl, err := h.primary(r.Context())
 	if err == nil {
 		err = cl.Account().RemoveDevice(r.Context(), id)
 	}

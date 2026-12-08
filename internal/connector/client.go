@@ -53,6 +53,12 @@ func (cl *Client) Account() *signalcli.Account {
 	return cl.acct
 }
 
+// Linked reports whether signal-cli is a device linked to the account's phone, rather than its primary device: then
+// what only a primary can do (linking devices, the registration lock PIN, giving the number to a phone) isn't here.
+func (cl *Client) Linked() bool {
+	return cl.login.Metadata.(*UserLoginMetadata).Linked
+}
+
 // ACI is the account's own ACI.
 func (cl *Client) ACI() string {
 	return cl.aci
@@ -190,8 +196,9 @@ func (cl *Client) IsLoggedIn() bool {
 	return true
 }
 
-// LogoutRemote leaves signal-cli's account alone: it's the number's primary device, and unregistering it would cut
-// the number off from Signal. Logging in again (the "existing" flow) picks it back up.
+// LogoutRemote leaves signal-cli's account alone: as the number's primary device, unregistering it would cut the
+// number off from Signal; as a linked device, the phone can unlink it. Logging in again (the "existing" flow) picks it
+// back up.
 func (cl *Client) LogoutRemote(ctx context.Context) {
 	cl.Disconnect()
 }

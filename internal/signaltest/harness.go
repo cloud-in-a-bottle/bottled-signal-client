@@ -65,6 +65,14 @@ func New(t *testing.T) *Harness {
 	return h
 }
 
+// NewLinked is New, with signal-cli a device linked to the account's phone rather than its primary device.
+func NewLinked(t *testing.T) *Harness {
+	h := Start(t)
+	h.WriteAccountFile(3)
+	h.LogIn()
+	return h
+}
+
 // Start starts the bridge against a fake signal-cli that has the account registered, without logging in.
 func Start(t *testing.T) *Harness {
 	return StartWith(t, nil)
@@ -120,9 +128,20 @@ func StartIn(t *testing.T, dir string, prepare func(mainDB, attachments string))
 		t.Fatal(err)
 	}
 	t.Cleanup(svc.Stop)
-	return &Harness{
+	h := &Harness{
 		T: t, Ctx: ctx, Daemon: d, Svc: svc, Store: st, Files: fs, Broker: broker, Conn: conn, Dir: dir,
 		SignalDir: signalDir,
+	}
+	h.WriteAccountFile(PrimaryDeviceID)
+	return h
+}
+
+// Unregister makes signal-cli have no account, as before registering or linking.
+func (h *Harness) Unregister() {
+	h.T.Helper()
+	h.Daemon.SetAccounts()
+	if err := os.RemoveAll(filepath.Join(h.SignalDir, "data")); err != nil {
+		h.T.Fatal(err)
 	}
 }
 
@@ -133,7 +152,13 @@ func (h *Harness) LogIn() {
 	if err != nil || step.Type != bridgev2.LoginStepTypeComplete {
 		h.T.Fatalf("login: %+v, %v", step, err)
 	}
-	h.Login = step.CompleteParams.UserLogin
+	h.Connected(step.CompleteParams.UserLogin)
+}
+
+// Connected waits for a new login to connect and finish its first sync.
+func (h *Harness) Connected(login *bridgev2.UserLogin) {
+	h.T.Helper()
+	h.Login = login
 	h.Eventually("connected", func() bool { return h.Svc.Account(h.Ctx).State == "CONNECTED" })
 	// The first sync (the profile, the groups) runs once connected.
 	h.Eventually("the group from the first sync", func() bool {

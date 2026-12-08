@@ -22,10 +22,19 @@ var (
 // SelfPNI is the account's phone number identity, once WriteAccountFiles has written it.
 const SelfPNI = "22222222-2222-4222-8222-222222222222"
 
-// WriteAccountFiles writes signal-cli's own files for the account, with the keys a backup or linking a device needs
-// (signal-cli's JSON-RPC API doesn't give them; they're read from these): its recovery key, profile key, identity
-// keys, password and group keys.
-func (h *Harness) WriteAccountFiles() {
+// The device ID signal-cli has as the account's primary device; linked devices get later ones.
+const PrimaryDeviceID = 1
+
+// WriteAccountFile writes signal-cli's file for the account with just what says which device it is (see
+// WriteAccountFiles for the rest), as signal-cli has it once registered (deviceID 1) or linked (later ones).
+func (h *Harness) WriteAccountFile(deviceID int) {
+	h.T.Helper()
+	h.writeAccountFile(map[string]any{
+		"number": SelfNumber, "deviceId": deviceID, "aciAccountData": map[string]string{"serviceId": SelfACI},
+	})
+}
+
+func (h *Harness) writeAccountFile(account map[string]any) {
 	h.T.Helper()
 	dir := filepath.Join(h.SignalDir, "data")
 	if err := os.MkdirAll(filepath.Join(dir, "123456.d"), 0o700); err != nil {
@@ -41,10 +50,18 @@ func (h *Harness) WriteAccountFiles() {
 		}
 	}
 	write("accounts.json", map[string]any{"accounts": []map[string]string{{"number": SelfNumber, "path": "123456"}}})
+	write("123456", account)
+}
+
+// WriteAccountFiles writes signal-cli's own files for the account (as its primary device), with the keys a backup or
+// linking a device needs (signal-cli's JSON-RPC API doesn't give them; they're read from these): its recovery key,
+// profile key, identity keys, password and group keys.
+func (h *Harness) WriteAccountFiles() {
+	h.T.Helper()
 	b64 := base64.StdEncoding.EncodeToString
-	write("123456", map[string]any{
+	h.writeAccountFile(map[string]any{
 		"number":             SelfNumber,
-		"deviceId":           1,
+		"deviceId":           PrimaryDeviceID,
 		"password":           Password,
 		"accountEntropyPool": RecoveryKey,
 		"profileKey":         b64(ProfileKey),
@@ -58,6 +75,7 @@ func (h *Harness) WriteAccountFiles() {
 			"identityPrivateKey": b64(bytes.Repeat([]byte{4}, 32)),
 		},
 	})
+	dir := filepath.Join(h.SignalDir, "data")
 	db, err := sql.Open("sqlite3", filepath.Join(dir, "123456.d", "account.db"))
 	if err != nil {
 		h.T.Fatal(err)

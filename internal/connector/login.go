@@ -18,7 +18,11 @@ import (
 
 const (
 	FlowRegister = "register"
+	FlowLink     = "link"
 	FlowExisting = "existing"
+
+	// What the account's phone lists this server as, once linked.
+	linkedDeviceName = "Bottled Signal"
 
 	captchaURL = "https://signalcaptchas.org/registration/generate.html"
 )
@@ -31,6 +35,11 @@ func (c *Connector) GetLoginFlows() []bridgev2.LoginFlow {
 		Name: "Register a phone number",
 		Description: "This server becomes the number's primary Signal device. Whatever phone is the primary for it now " +
 			"is signed out.",
+	}, {
+		ID:   FlowLink,
+		Name: "Link to your phone",
+		Description: "This server becomes a linked device of the Signal account on your phone, like Signal Desktop. " +
+			"The phone stays the primary device.",
 	}}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -38,7 +47,7 @@ func (c *Connector) GetLoginFlows() []bridgev2.LoginFlow {
 		flows = append(flows, bridgev2.LoginFlow{
 			ID:          FlowExisting,
 			Name:        "Use the account already on this server",
-			Description: "signal-cli here is still registered as " + accounts[0].Number + ".",
+			Description: "signal-cli here still has the account for " + accounts[0].Number + ".",
 		})
 	}
 	return flows
@@ -48,13 +57,15 @@ func (c *Connector) CreateLogin(ctx context.Context, user *bridgev2.User, flowID
 	switch flowID {
 	case FlowRegister:
 		return &registerLogin{c: c, user: user}, nil
+	case FlowLink:
+		return &linkLogin{c: c, user: user}, nil
 	case FlowExisting:
 		return &existingLogin{c: c, user: user}, nil
 	}
 	return nil, fmt.Errorf("unknown login flow %q", flowID)
 }
 
-// finishLogin makes the bridge's login for an account signal-cli has registered.
+// finishLogin makes the bridge's login for an account signal-cli has registered, or is linked to.
 func (c *Connector) finishLogin(ctx context.Context, user *bridgev2.User, number string) (*bridgev2.LoginStep, error) {
 	accounts, err := c.RPC.ListAccounts(ctx)
 	if err != nil {
@@ -69,20 +80,28 @@ func (c *Connector) finishLogin(ctx context.Context, user *bridgev2.User, number
 	if !signalid.IsACI(aci) {
 		return nil, fmt.Errorf("signal-cli has no account for %s", number)
 	}
+	primary, err := signalcli.IsPrimary(c.DataDir, number)
+	if err != nil {
+		return nil, err
+	}
 	login, err := user.NewLogin(ctx, &database.UserLogin{
 		ID:            signalid.LoginID(aci),
 		RemoteName:    number,
 		RemoteProfile: status.RemoteProfile{Phone: number},
-		Metadata:      &UserLoginMetadata{Number: number},
+		Metadata:      &UserLoginMetadata{Number: number, Linked: !primary},
 	}, &bridgev2.NewLoginParams{DeleteOnConflict: true})
 	if err != nil {
 		return nil, err
 	}
 	go login.Client.Connect(login.Log.WithContext(c.br.BackgroundCtx))
+	done := "Registered " + number + "."
+	if !primary {
+		done = "Linked to " + number + "."
+	}
 	return &bridgev2.LoginStep{
 		Type:           bridgev2.LoginStepTypeComplete,
 		StepID:         "signal.complete",
-		Instructions:   "Registered " + number + ".",
+		Instructions:   done,
 		CompleteParams: &bridgev2.LoginCompleteParams{UserLoginID: login.ID, UserLogin: login},
 	}, nil
 }
@@ -191,6 +210,52 @@ func (l *registerLogin) verify(ctx context.Context, pin string) (*bridgev2.Login
 	}
 	return l.c.finishLogin(ctx, l.user, l.number)
 }
+
+// linkLogin links signal-cli to the account on the user's phone as a new device: the phone scans a QR code, and then
+// signal-cli gets the account's keys from it.
+type linkLogin struct {
+	c    *Connector
+	user *bridgev2.User
+	uri  string
+}
+
+var _ bridgev2.LoginProcessDisplayAndWait = (*linkLogin)(nil)
+
+func (l *linkLogin) Start(ctx context.Context) (*bridgev2.LoginStep, error) {
+	return l.newLink(ctx)
+}
+
+// newLink shows a new link's QR code. Each lasts two minutes; signal-cli forgets an older one when it times out.
+func (l *linkLogin) newLink(ctx context.Context) (*bridgev2.LoginStep, error) {
+	uri, err := l.c.RPC.StartLink(ctx)
+	if err != nil {
+		return nil, err
+	}
+	l.uri = uri
+	return &bridgev2.LoginStep{
+		Type:   bridgev2.LoginStepTypeDisplayAndWait,
+		StepID: "signal.link",
+		Instructions: "On your phone, open Signal › Settings › Linked devices › Link new device, and scan this " +
+			"code. Your phone stays the primary device. This server gets your contacts and groups, and messages from " +
+			"now on; to bring in older ones, import a backup from your phone in settings afterwards.",
+		DisplayAndWaitParams: &bridgev2.LoginDisplayAndWaitParams{Type: bridgev2.LoginDisplayTypeQR, Data: uri},
+	}, nil
+}
+
+func (l *linkLogin) Wait(ctx context.Context) (*bridgev2.LoginStep, error) {
+	account, err := l.c.RPC.FinishLink(ctx, l.uri, linkedDeviceName)
+	if errors.Is(err, signalcli.ErrLinkTimedOut) {
+		return l.newLink(ctx)
+	} else if err != nil {
+		return nil, err
+	}
+	l.c.loginMu.Lock()
+	defer l.c.loginMu.Unlock()
+	return l.c.finishLogin(ctx, l.user, account.Number)
+}
+
+// Cancel can't stop signal-cli waiting for the scan; it gives up by itself after two minutes.
+func (l *linkLogin) Cancel() {}
 
 // existingLogin takes over an account signal-cli already has, eg after logging out here, or from before the bridge
 // kept its own login.

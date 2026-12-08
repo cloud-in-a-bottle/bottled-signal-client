@@ -3,7 +3,9 @@ package signalcli
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"strings"
 )
 
 // ListAccounts lists the accounts registered in signal-cli's data directory.
@@ -19,6 +21,39 @@ func (c *Client) Verify(ctx context.Context, number, code, pin string) error {
 		VerificationCode string `json:"verificationCode"`
 		PIN              string `json:"pin,omitempty"`
 	}{number, code, pin}, nil)
+}
+
+// StartLink starts linking signal-cli to an account as a new device, and returns the sgnl://linkdevice URI the
+// account's phone scans (as a QR code) to link it.
+func (c *Client) StartLink(ctx context.Context) (string, error) {
+	var out struct {
+		DeviceLinkURI string `json:"deviceLinkUri"`
+	}
+	if err := c.Call(ctx, "startLink", nil, &out); err != nil {
+		return "", err
+	}
+	if out.DeviceLinkURI == "" {
+		return "", errors.New("signal-cli startLink returned no link")
+	}
+	return out.DeviceLinkURI, nil
+}
+
+// ErrLinkTimedOut means nobody scanned a device link in time (signal-cli waits two minutes); start a new one.
+var ErrLinkTimedOut = errors.New("the device link wasn't scanned in time")
+
+// FinishLink waits for the phone to scan the link StartLink returned, then links signal-cli as deviceName and returns
+// the account it's now a device of.
+func (c *Client) FinishLink(ctx context.Context, uri, deviceName string) (ListedAccount, error) {
+	var out ListedAccount
+	err := c.Call(ctx, "finishLink", struct {
+		DeviceLinkURI string `json:"deviceLinkUri"`
+		DeviceName    string `json:"deviceName"`
+	}{uri, deviceName}, &out)
+	var rpcErr *RPCError
+	if errors.As(err, &rpcErr) && strings.Contains(rpcErr.Message, "timed out") {
+		return ListedAccount{}, ErrLinkTimedOut
+	}
+	return out, err
 }
 
 // Account makes calls as one registered account.

@@ -201,6 +201,18 @@ func TestExportNeedsTheKeys(t *testing.T) {
 	}
 }
 
+// A linked server's history is on the phone already, and restoring a backup would sign the phone out.
+func TestExportRefusedWhenLinked(t *testing.T) {
+	h := signaltest.NewLinked(t)
+	m, err := NewManager(filepath.Join(t.TempDir(), "exports"), h.SignalDir, h.Svc, h.Store, h.Files, h.Broker, zerolog.New(zerolog.NewTestWriter(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = m.Start(h.Ctx); !errors.Is(err, ErrLinked) {
+		t.Fatalf("export from a linked device: %v", err)
+	}
+}
+
 func TestExportUsesSignalsTimestampForEdits(t *testing.T) {
 	h := signaltest.New(t)
 	h.WriteAccountFiles()

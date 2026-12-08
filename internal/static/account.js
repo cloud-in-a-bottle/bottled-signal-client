@@ -1,32 +1,36 @@
-// The "Signal account" section of settings: the profile name others see, the PIN (registration lock), and the
-// devices linked to this server.
+// The "Signal account" section of settings: the profile name others see, and, when this server is the account's
+// primary device, the PIN (registration lock) and the devices linked to it.
 import { el, formatTime, toast } from "/static/ui.js";
 
 const LINK_PREFIX = "sgnl://linkdevice";
 
 export function settingsSection({ api, on }) {
-  const devices = el("ul", { class: "devices" });
   const number = el("strong", {}, "…");
-  const linkBox = el("div");
-  const progress = el("p", { hidden: true });
+  const role = el("span", {}, "Registered as ");
+  const primaryOnly = el("div", { hidden: true });
   const section = el("section", {},
     el("h3", {}, "Signal account"),
-    el("p", {}, "Registered as ", number),
+    el("p", {}, role, number),
     profileForm(api),
-    pinForm(api),
-    el("h3", {}, "Linked devices"),
-    devices,
-    progress,
-    el("details", {},
-      el("summary", {}, "Link a device"),
-      el("p", { class: "hint" }, "On the phone or computer, choose to link to an existing account so it shows a QR code. "
-        + "Then scan it with this device's camera, upload a screenshot of it, or paste its ",
-      el("code", {}, "sgnl://linkdevice"), " link. It gets your contacts and groups, and messages from then on. If it "
-        + "offers to transfer message history (Signal Desktop, iPads, and phones linked as a second device do), it also "
-        + "gets the history here, with the attachments uploaded newest first for up to 20 minutes; older ones show as "
-        + "unavailable."),
-      linkBox));
-  api("GET", "/api/account").then((a) => { number.textContent = a.number; }, (err) => { number.textContent = err.message; });
+    primaryOnly);
+  api("GET", "/api/account").then((a) => {
+    number.textContent = a.number;
+    if (a.linked) {
+      role.textContent = "Linked to ";
+      section.append(el("p", { class: "hint" }, "This server is a linked device: your phone is the primary device, "
+        + "where the PIN and linked devices are managed. Unlinking this server on the phone signs it out."));
+      return;
+    }
+    primaryOnly.append(...primarySettings(api, on));
+    primaryOnly.hidden = false;
+  }, (err) => { number.textContent = err.message; });
+  return section;
+}
+
+function primarySettings(api, on) {
+  const devices = el("ul", { class: "devices" });
+  const linkBox = el("div");
+  const progress = el("p", { hidden: true });
   const refresh = () => listDevices(api, devices);
   const showProgress = (s) => {
     const text = linkProgress(s);
@@ -39,7 +43,21 @@ export function settingsSection({ api, on }) {
   on("link", showProgress);
   api("GET", "/api/account/devices/link").then(showProgress, () => {});
   refresh();
-  return section;
+  return [
+    pinForm(api),
+    el("h3", {}, "Linked devices"),
+    devices,
+    progress,
+    el("details", {},
+      el("summary", {}, "Link a device"),
+      el("p", { class: "hint" }, "On the phone or computer, choose to link to an existing account so it shows a QR code. "
+        + "Then scan it with this device's camera, upload a screenshot of it, or paste its ",
+      el("code", {}, "sgnl://linkdevice"), " link. It gets your contacts and groups, and messages from then on. If it "
+        + "offers to transfer message history (Signal Desktop, iPads, and phones linked as a second device do), it also "
+        + "gets the history here, with the attachments uploaded newest first for up to 20 minutes; older ones show as "
+        + "unavailable."),
+      linkBox),
+  ];
 }
 
 // linkProgress describes sending a newly linked device its history.

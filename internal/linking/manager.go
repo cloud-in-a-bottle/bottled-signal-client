@@ -58,6 +58,8 @@ func (s Status) busy() bool {
 var (
 	ErrBusy        = errors.New("a device is already being linked; wait until it has its history")
 	ErrNotLoggedIn = errors.New("this server has no Signal account to link devices to")
+	ErrLinked      = errors.New("this server is a linked device: link other devices from your phone, the primary " +
+		"device")
 )
 
 // UserError is a problem with the link or the account that the person linking can do something about.
@@ -121,6 +123,9 @@ func (m *Manager) Link(ctx context.Context, uri string) error {
 		return ErrNotLoggedIn
 	}
 	cl := login.Client.(*connector.Client)
+	if cl.Linked() {
+		return ErrLinked
+	}
 	if !link.LinkAndSync {
 		return cl.Account().AddDevice(ctx, uri)
 	}
