@@ -8,19 +8,37 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	// Registers the sqlite3 driver.
 	_ "github.com/mattn/go-sqlite3"
 )
 
 // Secrets are keys signal-cli keeps for the account that its JSON-RPC API doesn't expose, needed to write backups a
-// phone can restore.
+// phone can restore and to link devices.
 type Secrets struct {
 	ACI string
 	// The 64-character Account Entropy Pool: the account's recovery key.
 	RecoveryKey        string
 	ProfileKey         []byte
 	MediaRootBackupKey []byte
+
+	// What the account signs in to Signal's servers with.
+	Number   string
+	DeviceID int
+	Password string
+	// Without the "PNI:" prefix signal-cli stores it with; empty if signal-cli doesn't have one.
+	PNI                string
+	ACIIdentity        IdentityKeyPair
+	PNIIdentity        IdentityKeyPair
+	AuthCredentialSalt []byte
+}
+
+// IdentityKeyPair is serialized as libsignal does: the public key with its 0x05 type byte (33 bytes), the private key
+// as its 32 bytes.
+type IdentityKeyPair struct {
+	Public  []byte
+	Private []byte
 }
 
 // ErrSecretsUnavailable means signal-cli doesn't (yet) have the account's keys.
@@ -33,13 +51,42 @@ type accountsFile struct {
 	} `json:"accounts"`
 }
 
+// accountFile is signal-cli's SignalAccount.Storage.
 type accountFile struct {
-	AccountEntropyPool string `json:"accountEntropyPool"`
-	ProfileKey         string `json:"profileKey"`
-	MediaRootBackupKey string `json:"mediaRootBackupKey"`
-	ACIAccountData     struct {
-		ServiceID string `json:"serviceId"`
-	} `json:"aciAccountData"`
+	Number             string          `json:"number"`
+	DeviceID           int             `json:"deviceId"`
+	Password           string          `json:"password"`
+	AccountEntropyPool string          `json:"accountEntropyPool"`
+	AuthCredentialSalt string          `json:"authCredentialSalt"`
+	ProfileKey         string          `json:"profileKey"`
+	MediaRootBackupKey string          `json:"mediaRootBackupKey"`
+	ACIAccountData     accountFileData `json:"aciAccountData"`
+	PNIAccountData     accountFileData `json:"pniAccountData"`
+}
+
+type accountFileData struct {
+	ServiceID          string `json:"serviceId"`
+	IdentityPrivateKey string `json:"identityPrivateKey"`
+	IdentityPublicKey  string `json:"identityPublicKey"`
+}
+
+func (d accountFileData) identity() (IdentityKeyPair, error) {
+	var pair IdentityKeyPair
+	var err error
+	if pair.Public, err = decodeOptional(d.IdentityPublicKey); err != nil {
+		return pair, fmt.Errorf("decoding an identity key: %w", err)
+	}
+	if pair.Private, err = decodeOptional(d.IdentityPrivateKey); err != nil {
+		return pair, fmt.Errorf("decoding an identity key: %w", err)
+	}
+	return pair, nil
+}
+
+func decodeOptional(b64 string) ([]byte, error) {
+	if b64 == "" {
+		return nil, nil
+	}
+	return base64.StdEncoding.DecodeString(b64)
 }
 
 // accountPath finds the account's file: `<data-dir>/data/accounts.json` maps numbers to files in the same directory
@@ -87,14 +134,25 @@ func ReadSecrets(dataDir, number string) (Secrets, error) {
 	if account.ProfileKey == "" || account.ACIAccountData.ServiceID == "" {
 		return Secrets{}, fmt.Errorf("%w: its account file has no profile key or ACI", ErrSecretsUnavailable)
 	}
-	s := Secrets{ACI: account.ACIAccountData.ServiceID, RecoveryKey: account.AccountEntropyPool}
+	s := Secrets{
+		ACI: account.ACIAccountData.ServiceID, RecoveryKey: account.AccountEntropyPool,
+		Number: account.Number, DeviceID: account.DeviceID, Password: account.Password,
+		PNI: strings.TrimPrefix(account.PNIAccountData.ServiceID, "PNI:"),
+	}
 	if s.ProfileKey, err = base64.StdEncoding.DecodeString(account.ProfileKey); err != nil {
 		return Secrets{}, fmt.Errorf("decoding the profile key: %w", err)
 	}
-	if account.MediaRootBackupKey != "" {
-		if s.MediaRootBackupKey, err = base64.StdEncoding.DecodeString(account.MediaRootBackupKey); err != nil {
-			return Secrets{}, fmt.Errorf("decoding the media root backup key: %w", err)
-		}
+	if s.MediaRootBackupKey, err = decodeOptional(account.MediaRootBackupKey); err != nil {
+		return Secrets{}, fmt.Errorf("decoding the media root backup key: %w", err)
+	}
+	if s.AuthCredentialSalt, err = decodeOptional(account.AuthCredentialSalt); err != nil {
+		return Secrets{}, fmt.Errorf("decoding the auth credential salt: %w", err)
+	}
+	if s.ACIIdentity, err = account.ACIAccountData.identity(); err != nil {
+		return Secrets{}, err
+	}
+	if s.PNIIdentity, err = account.PNIAccountData.identity(); err != nil {
+		return Secrets{}, err
 	}
 	return s, nil
 }

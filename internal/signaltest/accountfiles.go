@@ -1,6 +1,7 @@
 package signaltest
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -11,8 +12,19 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 )
 
-// WriteAccountFiles writes signal-cli's own files for the account, with the keys a backup needs (signal-cli's
-// JSON-RPC API doesn't give them; the exporter reads them from these): its recovery key, profile key and group keys.
+// Keys in the account files WriteAccountFiles writes.
+var (
+	ProfileKey         = []byte("profile key profile key profile.")
+	MediaRootBackupKey = bytes.Repeat([]byte{6}, 32)
+	ACIIdentityPublic  = append([]byte{5}, bytes.Repeat([]byte{1}, 32)...)
+)
+
+// SelfPNI is the account's phone number identity, once WriteAccountFiles has written it.
+const SelfPNI = "22222222-2222-4222-8222-222222222222"
+
+// WriteAccountFiles writes signal-cli's own files for the account, with the keys a backup or linking a device needs
+// (signal-cli's JSON-RPC API doesn't give them; they're read from these): its recovery key, profile key, identity
+// keys, password and group keys.
 func (h *Harness) WriteAccountFiles() {
 	h.T.Helper()
 	dir := filepath.Join(h.SignalDir, "data")
@@ -29,10 +41,22 @@ func (h *Harness) WriteAccountFiles() {
 		}
 	}
 	write("accounts.json", map[string]any{"accounts": []map[string]string{{"number": SelfNumber, "path": "123456"}}})
+	b64 := base64.StdEncoding.EncodeToString
 	write("123456", map[string]any{
+		"number":             SelfNumber,
+		"deviceId":           1,
+		"password":           Password,
 		"accountEntropyPool": RecoveryKey,
-		"profileKey":         base64.StdEncoding.EncodeToString([]byte("profile key profile key profile.")),
-		"aciAccountData":     map[string]string{"serviceId": SelfACI},
+		"profileKey":         b64(ProfileKey),
+		"mediaRootBackupKey": b64(MediaRootBackupKey),
+		"authCredentialSalt": b64([]byte("salt salt salt!!")),
+		"aciAccountData": map[string]string{
+			"serviceId": SelfACI, "identityPublicKey": b64(ACIIdentityPublic), "identityPrivateKey": b64(bytes.Repeat([]byte{2}, 32)),
+		},
+		"pniAccountData": map[string]string{
+			"serviceId": "PNI:" + SelfPNI, "identityPublicKey": b64(append([]byte{5}, bytes.Repeat([]byte{3}, 32)...)),
+			"identityPrivateKey": b64(bytes.Repeat([]byte{4}, 32)),
+		},
 	})
 	db, err := sql.Open("sqlite3", filepath.Join(dir, "123456.d", "account.db"))
 	if err != nil {

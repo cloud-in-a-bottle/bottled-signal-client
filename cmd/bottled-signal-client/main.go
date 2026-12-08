@@ -28,7 +28,9 @@ import (
 	"github.com/cloud-in-a-bottle/bottled-signal-client/internal/exporter"
 	"github.com/cloud-in-a-bottle/bottled-signal-client/internal/importer"
 	"github.com/cloud-in-a-bottle/bottled-signal-client/internal/legacy"
+	"github.com/cloud-in-a-bottle/bottled-signal-client/internal/linking"
 	"github.com/cloud-in-a-bottle/bottled-signal-client/internal/signalcli"
+	"github.com/cloud-in-a-bottle/bottled-signal-client/internal/signalserver"
 	"github.com/cloud-in-a-bottle/bottled-signal-client/internal/static"
 )
 
@@ -112,6 +114,11 @@ func run(log zerolog.Logger) error {
 		return err
 	}
 	exports.Routes(handler)
+	links, err := linking.NewManager(filepath.Join(cfg.TempDir, "links"), signalDir, signalserver.ChatURL, nil, svc, exports, broker, log.With().Str("component", "linking").Logger())
+	if err != nil {
+		return err
+	}
+	links.Routes(handler)
 
 	srv := &http.Server{
 		Addr:    listenAddr,

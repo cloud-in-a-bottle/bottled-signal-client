@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 
 	"google.golang.org/protobuf/proto"
 
@@ -73,7 +74,7 @@ func (a *Archive) Frames(recoveryKey string, progress func(float64)) (*FrameRead
 	if err != nil {
 		return nil, invalid("the backup's metadata is invalid: %v", err)
 	}
-	hmacKey, aesKey := messageBackupKeys(bk, backupID)
+	hmacKey, _ := messageBackupKeys(bk, backupID)
 
 	head := make([]byte, len(remoteBackupMagic))
 	if f, err := mainFile.Open(); err != nil {
@@ -91,7 +92,29 @@ func (a *Archive) Frames(recoveryKey string, progress func(float64)) (*FrameRead
 	} else if err != nil {
 		return nil, err
 	}
-	src, err := mainFile.Open()
+	return readMain(mainFile.Open, size, bk, backupID, progress)
+}
+
+// OpenTransferArchive verifies and decrypts a link-and-sync transfer archive (see TransferArchiveWriter), as the
+// linked device does.
+func OpenTransferArchive(path string, key []byte, aci [16]byte) (*FrameReader, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	open := func() (io.ReadCloser, error) { return os.Open(path) }
+	backupID := backupIDFromACI(key, aci)
+	hmacKey, _ := messageBackupKeys(key, backupID)
+	if err = verifyMAC(open, info.Size(), hmacKey); err != nil {
+		return nil, err
+	}
+	return readMain(open, info.Size(), key, backupID, nil)
+}
+
+// readMain streams a main file whose MAC has been checked.
+func readMain(open func() (io.ReadCloser, error), size int64, bk, backupID []byte, progress func(float64)) (*FrameReader, error) {
+	_, aesKey := messageBackupKeys(bk, backupID)
+	src, err := open()
 	if err != nil {
 		return nil, err
 	}
