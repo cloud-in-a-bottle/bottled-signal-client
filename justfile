@@ -28,7 +28,7 @@ test: test-go
     uv run pytest -x
 
 test-go:
-    go test ./...
+    go test -race ./...
 
 # Format, lint, and vet (same checks as the pre-commit hooks).
 check:
