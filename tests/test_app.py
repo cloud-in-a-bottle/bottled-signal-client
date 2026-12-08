@@ -16,8 +16,8 @@ def test_state_before_registering(stack: OpenhostStack) -> None:
     state = stack.owner_session.get(f"{stack.url}/api/state").json()
     assert state["account"] == {"logged_in": False, "state": "LOGGED_OUT"}
     assert state["login_step"] is None
-    # signal-cli has no account yet, so there's nothing to take over: only registering.
-    assert [f["id"] for f in state["login_flows"]] == ["register"]
+    # signal-cli has no account yet, so there's nothing to take over: only registering or linking.
+    assert [f["id"] for f in state["login_flows"]] == ["register", "link"]
 
 
 def test_signal_cli_daemon_comes_up(stack: OpenhostStack) -> None:
@@ -54,6 +54,21 @@ def test_registration_steps_render(stack: OpenhostStack, page: Page) -> None:
     page.get_by_role("button", name="Register a phone number").click()
     expect(page.get_by_label("Phone number")).to_be_visible()
     expect(page.get_by_label("Send the code by")).to_be_visible()
+    page.get_by_role("button", name="Cancel").click()
+    expect(page.get_by_role("heading", name="Log in to Signal")).to_be_visible()
+
+
+def test_linking_shows_a_qr_code(stack: OpenhostStack, page: Page) -> None:
+    # The link comes from signal-cli's real startLink, which asks Signal's servers for it.
+    stack.playwright_login(page)
+    page.goto(stack.url)
+    page.get_by_role("button", name="Link to your phone").click()
+    expect(page.get_by_text("Link new device")).to_be_visible(timeout=60_000)
+    qr = page.locator("img.login-qr")
+    expect(qr).to_be_visible()
+    page.wait_for_function("img => img.complete && img.naturalWidth > 0", arg=qr.element_handle())
+    step = stack.owner_session.get(f"{stack.url}/api/state").json()["login_step"]
+    assert step["display_and_wait"]["data"].startswith("sgnl://linkdevice?")
     page.get_by_role("button", name="Cancel").click()
     expect(page.get_by_role("heading", name="Log in to Signal")).to_be_visible()
 

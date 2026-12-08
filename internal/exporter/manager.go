@@ -20,6 +20,8 @@ import (
 	"github.com/cloud-in-a-bottle/bottled-bridge-core/events"
 	"github.com/cloud-in-a-bottle/bottled-bridge-core/files"
 	"github.com/cloud-in-a-bottle/bottled-bridge-core/store"
+
+	"github.com/cloud-in-a-bottle/bottled-signal-client/internal/connector"
 )
 
 type State string
@@ -48,6 +50,8 @@ var (
 	ErrBusy        = errors.New("an export is already running")
 	ErrDownloading = errors.New("the backup is being downloaded; try again when the download is done")
 	ErrNotLoggedIn = errors.New("this server has no Signal account to export")
+	ErrLinked      = errors.New("this server is a linked device: your phone, the primary device, already has these " +
+		"messages")
 )
 
 // Manager runs one export at a time, and keeps its result until it's deleted or replaced.
@@ -104,8 +108,11 @@ func (m *Manager) Start(ctx context.Context) error {
 	} else if m.downloads > 0 {
 		return ErrDownloading
 	}
-	if m.svc.CurrentLogin(ctx) == nil {
+	login := m.svc.CurrentLogin(ctx)
+	if login == nil {
 		return ErrNotLoggedIn
+	} else if login.Client.(*connector.Client).Linked() {
+		return ErrLinked
 	}
 	if err := m.clearLocked(); err != nil {
 		return err

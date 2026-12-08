@@ -29,7 +29,12 @@ type Daemon struct {
 	Accounts []signalcli.ListedAccount
 	Contacts []signalcli.Contact
 	Groups   []signalcli.Group
-	calls    []Call
+	// FinishLink answers finishLink for the link startLink made, as the phone scanning it would; an error is
+	// signal-cli's refusal, with its message. Unset, finishLink fails. It's called without the daemon's lock, as the
+	// real call waits for the phone.
+	FinishLink func(uri string) (signalcli.ListedAccount, error)
+	links      int
+	calls      []Call
 	// The next send's timestamp; each send takes the next millisecond.
 	nextTimestamp int64
 	streams       []chan string
@@ -60,6 +65,13 @@ func (d *Daemon) close() {
 
 func (d *Daemon) URL() string {
 	return d.srv.URL
+}
+
+// SetAccounts replaces the accounts signal-cli has, eg once one is linked.
+func (d *Daemon) SetAccounts(accounts ...signalcli.ListedAccount) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.Accounts = accounts
 }
 
 // Calls lists the calls of a method so far, oldest first.
@@ -152,6 +164,10 @@ func (d *Daemon) rpc(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	if req.Method == "finishLink" {
+		d.finishLink(w, req)
+		return
+	}
 	var p params
 	_ = json.Unmarshal(req.Params, &p)
 	d.mu.Lock()
@@ -160,6 +176,9 @@ func (d *Daemon) rpc(w http.ResponseWriter, r *http.Request) {
 	switch req.Method {
 	case "listAccounts":
 		resp.Result = d.Accounts
+	case "startLink":
+		d.links++
+		resp.Result = map[string]string{"deviceLinkUri": fmt.Sprintf("sgnl://linkdevice?uuid=link%d&pub_key=key", d.links)}
 	case "listContacts":
 		contacts := []signalcli.Contact{}
 		for _, c := range d.Contacts {
@@ -211,6 +230,27 @@ func (d *Daemon) rpc(w http.ResponseWriter, r *http.Request) {
 		resp.Error = &rpcError{Code: -1, Message: "not found: " + req.Method}
 	}
 	d.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+func (d *Daemon) finishLink(w http.ResponseWriter, req rpcRequest) {
+	d.mu.Lock()
+	d.calls = append(d.calls, Call{Method: req.Method, Params: req.Params})
+	finish := d.FinishLink
+	d.mu.Unlock()
+	var p struct {
+		DeviceLinkURI string `json:"deviceLinkUri"`
+	}
+	_ = json.Unmarshal(req.Params, &p)
+	resp := rpcResponse{JSONRPC: "2.0", ID: req.ID}
+	if finish == nil {
+		resp.Error = &rpcError{Code: -1, Message: "Unknown device link uri."}
+	} else if account, err := finish(p.DeviceLinkURI); err != nil {
+		resp.Error = &rpcError{Code: -1, Message: err.Error()}
+	} else {
+		resp.Result = account
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
 }

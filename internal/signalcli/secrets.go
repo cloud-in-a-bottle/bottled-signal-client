@@ -113,19 +113,40 @@ func accountPath(dataDir, number string) (string, error) {
 	return filepath.Join(dir, found[0]), nil
 }
 
-// ReadSecrets reads the account's keys from signal-cli's own storage.
-func ReadSecrets(dataDir, number string) (Secrets, error) {
+func readAccountFile(dataDir, number string) (accountFile, error) {
 	path, err := accountPath(dataDir, number)
 	if err != nil {
-		return Secrets{}, err
+		return accountFile{}, err
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return Secrets{}, err
+		return accountFile{}, err
 	}
 	var account accountFile
 	if err = json.Unmarshal(raw, &account); err != nil {
-		return Secrets{}, fmt.Errorf("reading signal-cli's account file: %w", err)
+		return accountFile{}, fmt.Errorf("reading signal-cli's account file: %w", err)
+	}
+	return account, nil
+}
+
+// IsPrimary reports whether signal-cli is the account's primary device (device 1, as registering makes it), rather
+// than a device linked to a phone. Its API doesn't say; its account file does.
+func IsPrimary(dataDir, number string) (bool, error) {
+	account, err := readAccountFile(dataDir, number)
+	if err != nil {
+		return false, err
+	}
+	if account.DeviceID < 1 {
+		return false, fmt.Errorf("signal-cli's account file for %s has no device ID", number)
+	}
+	return account.DeviceID == 1, nil
+}
+
+// ReadSecrets reads the account's keys from signal-cli's own storage.
+func ReadSecrets(dataDir, number string) (Secrets, error) {
+	account, err := readAccountFile(dataDir, number)
+	if err != nil {
+		return Secrets{}, err
 	}
 	if account.AccountEntropyPool == "" {
 		return Secrets{}, fmt.Errorf("%w: it hasn't created a recovery key yet (it does on its first storage sync, "+

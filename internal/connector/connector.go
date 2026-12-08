@@ -62,6 +62,9 @@ func (c *Connector) GetName() bridgev2.BridgeName {
 type UserLoginMetadata struct {
 	// The phone number signal-cli knows the account by.
 	Number string `json:"number"`
+	// signal-cli is a device linked to the account's phone, rather than its primary device. (Logins from before
+	// linking was possible are all primaries.)
+	Linked bool `json:"linked,omitempty"`
 }
 
 // PortalMetadata is what the bridge keeps for a chat.

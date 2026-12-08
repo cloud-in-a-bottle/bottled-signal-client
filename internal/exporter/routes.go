@@ -60,7 +60,7 @@ func (h *handlers) download(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) fail(w http.ResponseWriter, r *http.Request, err error) {
-	if errors.Is(err, ErrBusy) || errors.Is(err, ErrDownloading) || errors.Is(err, ErrNotLoggedIn) || errors.Is(err, signalcli.ErrSecretsUnavailable) {
+	if errors.Is(err, ErrBusy) || errors.Is(err, ErrDownloading) || errors.Is(err, ErrNotLoggedIn) || errors.Is(err, ErrLinked) || errors.Is(err, signalcli.ErrSecretsUnavailable) {
 		err = web.BadRequest(err.Error())
 	}
 	h.srv.Fail(w, r, err)
