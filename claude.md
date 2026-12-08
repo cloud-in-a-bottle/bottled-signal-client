@@ -6,7 +6,8 @@
 - the app serves on port 8080 and exposes a `/health` endpoint. see "deploying & debugging on openhost" below.
 - tests use the OpenHost test harness (the `openhost[test-harness]` package, imported as `openhost_test_harness`): each run builds the Dockerfile, runs the app under podman per `openhost.toml`, and fronts it with the real OpenHost router. so `uv run pytest` requires podman running on the host. `stack.url` goes through the router and requires owner auth (use `stack.owner_session` for requests, or `stack.playwright_login(page)` for browser tests); `stack.app_url` hits the container directly.
 - most of the UI, store and bridge plumbing is in bottled-bridge-core (github.com/cloud-in-a-bottle/bottled-bridge-core), shared with bottled-fb-messenger, bottled-whatsapp and bottled-instagram. it's an ordinary module dependency: change the core repo, push, then `just update-core <ref>` here. what's Signal-specific (the signal-cli connector, backups, the account settings) is here.
-- the Go tests' fake signal-cli (`internal/signaltest`) mirrors signal-cli 0.14.9's JSON shapes (its `src/main/java/org/asamk/signal/json` records and command arguments); check the real thing there when changing what the connector sends or reads.
+- the Go tests' fake signal-cli (`internal/signaltest`) mirrors signal-cli 0.14.11's JSON shapes (its `src/main/java/org/asamk/signal/json` records and command arguments); check the real thing there when changing what the connector sends or reads.
+- signal-cli is built from cloud-in-a-bottle's fork (github.com/cloud-in-a-bottle/signal-cli, branch `bottled`; its `FORK.md` lists the changes). keep its changes small, so they rebase onto each upstream release; a tag like `v0.14.11-bottled.1` makes its CI publish a release, which the Dockerfile pins by version and checksum.
 
 ## deploying & debugging on openhost
 

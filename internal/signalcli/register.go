@@ -12,8 +12,8 @@ import (
 var ErrCaptchaRequired = errors.New("Signal needs a captcha to be solved first")
 
 // Register asks Signal to send number a verification code, by SMS or with voice by a call. It runs signal-cli's CLI
-// rather than the daemon's JSON-RPC: the native build of 0.14.9 lacks the reflection metadata to read the JSON-RPC
-// `register` parameters, so the daemon rejects them. The pending registration is kept in the account's file, where the
+// rather than the daemon's JSON-RPC: native builds before 0.14.10 lacked the reflection metadata to read the JSON-RPC
+// `register` parameters, so the daemon rejected them. The pending registration is kept in the account's file, where the
 // daemon's `verify` finds it.
 func Register(ctx context.Context, binary, dataDir, number, captcha string, voice bool) error {
 	args := []string{"--data-dir", dataDir, "-a", number, "register"}

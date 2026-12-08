@@ -25,12 +25,13 @@ const SelfPNI = "22222222-2222-4222-8222-222222222222"
 // The device ID signal-cli has as the account's primary device; linked devices get later ones.
 const PrimaryDeviceID = 1
 
-// WriteAccountFile writes signal-cli's file for the account with just what says which device it is (see
+// WriteAccountFile writes signal-cli's file for the account with just which device it is and its credentials (see
 // WriteAccountFiles for the rest), as signal-cli has it once registered (deviceID 1) or linked (later ones).
 func (h *Harness) WriteAccountFile(deviceID int) {
 	h.T.Helper()
 	h.writeAccountFile(map[string]any{
-		"number": SelfNumber, "deviceId": deviceID, "aciAccountData": map[string]string{"serviceId": SelfACI},
+		"number": SelfNumber, "deviceId": deviceID, "password": Password,
+		"aciAccountData": map[string]string{"serviceId": SelfACI},
 	})
 }
 

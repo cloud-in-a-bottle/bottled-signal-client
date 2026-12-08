@@ -40,10 +40,12 @@ type Client struct {
 	http     *http.Client
 	username string
 	password string
+	// Where downloads go instead of Signal's CDNs: a fake's base, which serves them too.
+	cdnBase string
 }
 
-// NewClient signs in as the given device of the account with the ACI. base is ChatURL, or a fake's in tests; client is
-// nil for one that trusts Signal's certificates.
+// NewClient signs in as the given device of the account with the ACI. base is ChatURL, or in tests a fake's, which
+// then serves the CDNs too; client is nil for one that trusts Signal's certificates.
 func NewClient(base string, client *http.Client, aci string, deviceID int, password string) (*Client, error) {
 	if client == nil {
 		var err error
@@ -51,7 +53,11 @@ func NewClient(base string, client *http.Client, aci string, deviceID int, passw
 			return nil, err
 		}
 	}
-	return &Client{base: base, http: client, username: fmt.Sprintf("%s.%d", aci, deviceID), password: password}, nil
+	c := &Client{base: base, http: client, username: fmt.Sprintf("%s.%d", aci, deviceID), password: password}
+	if base != ChatURL {
+		c.cdnBase = base
+	}
+	return c, nil
 }
 
 // signalHTTPClient trusts the system's roots, for uploads that go to a public cloud's storage, and Signal's.
@@ -198,6 +204,8 @@ type TransferArchiveError string
 const (
 	// The device should stop waiting and start without history.
 	ContinueWithoutUpload TransferArchiveError = "CONTINUE_WITHOUT_UPLOAD"
+	// The primary device wants the device to be linked again.
+	RelinkRequested TransferArchiveError = "RELINK_REQUESTED"
 )
 
 type transferArchiveRequest struct {

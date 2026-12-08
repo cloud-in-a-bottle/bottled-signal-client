@@ -236,8 +236,9 @@ func (l *linkLogin) newLink(ctx context.Context) (*bridgev2.LoginStep, error) {
 		Type:   bridgev2.LoginStepTypeDisplayAndWait,
 		StepID: "signal.link",
 		Instructions: "On your phone, open Signal › Settings › Linked devices › Link new device, and scan this " +
-			"code. Your phone stays the primary device. This server gets your contacts and groups, and messages from " +
-			"now on; to bring in older ones, import a backup from your phone in settings afterwards.",
+			"code. Your phone stays the primary device. If your phone offers to transfer your message history, " +
+			"accept: it's brought in here once your phone has sent it. This server also gets your contacts and " +
+			"groups, and messages from now on.",
 		DisplayAndWaitParams: &bridgev2.LoginDisplayAndWaitParams{Type: bridgev2.LoginDisplayTypeQR, Data: uri},
 	}, nil
 }
@@ -251,7 +252,11 @@ func (l *linkLogin) Wait(ctx context.Context) (*bridgev2.LoginStep, error) {
 	}
 	l.c.loginMu.Lock()
 	defer l.c.loginMu.Unlock()
-	return l.c.finishLogin(ctx, l.user, account.Number)
+	step, err := l.c.finishLogin(ctx, l.user, account.Number)
+	if err == nil && account.EphemeralBackupKey != nil && l.c.OnHistoryKey != nil {
+		l.c.OnHistoryKey(account.Number, account.EphemeralBackupKey)
+	}
+	return step, err
 }
 
 // Cancel can't stop signal-cli waiting for the scan; it gives up by itself after two minutes.

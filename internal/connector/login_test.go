@@ -16,16 +16,20 @@ func TestLinkToPhone(t *testing.T) {
 	h := signaltest.Start(t)
 	h.Unregister()
 	scans := 0
-	h.Daemon.FinishLink = func(uri string) (signalcli.ListedAccount, error) {
+	historyKey := []byte("the key for the history, 32 byte")
+	h.Daemon.FinishLink = func(uri string) (signalcli.LinkedAccount, error) {
 		scans++
 		if scans == 1 {
-			return signalcli.ListedAccount{}, errors.New("Link request timed out, please try again.")
+			return signalcli.LinkedAccount{}, errors.New("Link request timed out, please try again.")
 		}
-		h.WriteAccountFile(2)
+		h.WriteAccountFile(signaltest.LinkedDeviceID)
 		account := signalcli.ListedAccount{Number: signaltest.SelfNumber, ACI: self}
 		h.Daemon.SetAccounts(account)
-		return account, nil
+		return signalcli.LinkedAccount{ListedAccount: account, EphemeralBackupKey: historyKey}, nil
 	}
+	var gotNumber string
+	var gotKey []byte
+	h.Conn.OnHistoryKey = func(number string, key []byte) { gotNumber, gotKey = number, key }
 
 	step, err := h.Svc.StartLogin(h.Ctx, connector.FlowLink)
 	if err != nil || step.Type != bridgev2.LoginStepTypeDisplayAndWait || step.DisplayAndWaitParams.Type != bridgev2.LoginDisplayTypeQR {
@@ -52,6 +56,11 @@ func TestLinkToPhone(t *testing.T) {
 	}
 	if finished.DeviceLinkURI != second || finished.DeviceName != "Bottled Signal" {
 		t.Fatalf("finishLink: %+v", finished)
+	}
+
+	// The phone sent a key for the history it's transferring: it goes to what receives it.
+	if gotNumber != signaltest.SelfNumber || string(gotKey) != string(historyKey) {
+		t.Fatalf("history key: %q for %q", gotKey, gotNumber)
 	}
 
 	h.Connected(step.CompleteParams.UserLogin)

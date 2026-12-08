@@ -1,5 +1,5 @@
-// Package importer imports history from a Signal on-device backup: the zip of a phone's SignalBackups folder, with
-// the account's recovery key.
+// Package importer imports history from a Signal on-device backup (the zip of a phone's SignalBackups folder, with
+// the account's recovery key), or from the archive a phone transfers to this server when it links it.
 package importer
 
 import (
@@ -256,14 +256,17 @@ func (m *Manager) Run(ctx context.Context, recoveryKey string) error {
 	return nil
 }
 
+// showProgress updates the import's status as it goes.
+func (m *Manager) showProgress(fraction float64, counts Counts) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.status.Progress, m.status.Counts = fraction, counts
+	m.broker.Publish("import", m.status)
+}
+
 func (m *Manager) run(recoveryKey string) {
 	ctx := m.log.WithContext(context.Background())
-	r := &run{m: m, progress: func(fraction float64, counts Counts) {
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		m.status.Progress, m.status.Counts = fraction, counts
-		m.broker.Publish("import", m.status)
-	}}
+	r := &run{m: m, progress: m.showProgress}
 	err := r.importZip(ctx, m.zipPath(), recoveryKey)
 	m.mu.Lock()
 	defer m.mu.Unlock()

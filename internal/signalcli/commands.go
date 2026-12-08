@@ -41,17 +41,25 @@ func (c *Client) StartLink(ctx context.Context) (string, error) {
 // ErrLinkTimedOut means nobody scanned a device link in time (signal-cli waits two minutes); start a new one.
 var ErrLinkTimedOut = errors.New("the device link wasn't scanned in time")
 
+// LinkedAccount is the account FinishLink linked signal-cli to.
+type LinkedAccount struct {
+	ListedAccount
+	// The key the phone sent for the message history it transfers (link and sync), or nil if it isn't sending it.
+	// Only the cloud-in-a-bottle fork of signal-cli returns it.
+	EphemeralBackupKey []byte `json:"ephemeralBackupKey"`
+}
+
 // FinishLink waits for the phone to scan the link StartLink returned, then links signal-cli as deviceName and returns
 // the account it's now a device of.
-func (c *Client) FinishLink(ctx context.Context, uri, deviceName string) (ListedAccount, error) {
-	var out ListedAccount
+func (c *Client) FinishLink(ctx context.Context, uri, deviceName string) (LinkedAccount, error) {
+	var out LinkedAccount
 	err := c.Call(ctx, "finishLink", struct {
 		DeviceLinkURI string `json:"deviceLinkUri"`
 		DeviceName    string `json:"deviceName"`
 	}{uri, deviceName}, &out)
 	var rpcErr *RPCError
 	if errors.As(err, &rpcErr) && strings.Contains(rpcErr.Message, "timed out") {
-		return ListedAccount{}, ErrLinkTimedOut
+		return LinkedAccount{}, ErrLinkTimedOut
 	}
 	return out, err
 }

@@ -116,31 +116,39 @@ func (a *Archive) WriteAttachment(p *backuppb.FilePointer, w io.Writer) (bool, e
 	if f == nil {
 		return false, nil
 	}
-	if len(loc.LocalKey) != 64 {
-		return true, errors.New("attachment key has the wrong length")
+	if err := decryptAttachment(f.Open, int64(f.UncompressedSize64), loc.LocalKey, int64(loc.Size), hashCheck.PlaintextHash, w); err != nil {
+		return true, fmt.Errorf("attachment %s: %w", f.Name, err)
 	}
-	aesKey, macKey := loc.LocalKey[:32], loc.LocalKey[32:]
-	size := int64(f.UncompressedSize64)
-	if err := verifyMAC(f.Open, size, macKey); err != nil {
-		return true, fmt.Errorf("attachment %s is corrupt: %w", f.Name, err)
+	return true, nil
+}
+
+// decryptAttachment decrypts an `IV ‖ AES-256-CBC ‖ HMAC-SHA256` file of size bytes with key (AES key ‖ MAC key) into
+// w: plainSize bytes (the plaintext is padded with zeros beyond them), checked against plaintextHash unless that's
+// nil. The MAC is checked first, in a pass of its own.
+func decryptAttachment(open func() (io.ReadCloser, error), size int64, key []byte, plainSize int64, plaintextHash []byte, w io.Writer) error {
+	if len(key) != 64 {
+		return errors.New("its key has the wrong length")
 	}
-	src, err := f.Open()
+	aesKey, macKey := key[:32], key[32:]
+	if err := verifyMAC(open, size, macKey); err != nil {
+		return fmt.Errorf("corrupt: %w", err)
+	}
+	src, err := open()
 	if err != nil {
-		return true, err
+		return err
 	}
 	defer src.Close()
 	plain, err := newCBCReader(src, size, aesKey)
 	if err != nil {
-		return true, err
+		return err
 	}
 	digest := sha256.New()
-	// The plaintext is padded with zeros beyond its size.
-	n, err := io.Copy(io.MultiWriter(w, digest), io.LimitReader(plain, int64(loc.Size)))
+	n, err := io.Copy(io.MultiWriter(w, digest), io.LimitReader(plain, plainSize))
 	if err != nil {
-		return true, err
+		return err
 	}
-	if n != int64(loc.Size) || string(digest.Sum(nil)) != string(hashCheck.PlaintextHash) {
-		return true, fmt.Errorf("attachment %s doesn't match its hash", f.Name)
+	if n != plainSize || (plaintextHash != nil && string(digest.Sum(nil)) != string(plaintextHash)) {
+		return errors.New("doesn't match its hash")
 	}
-	return true, nil
+	return nil
 }

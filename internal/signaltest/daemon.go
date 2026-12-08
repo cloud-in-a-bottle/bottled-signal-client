@@ -32,7 +32,7 @@ type Daemon struct {
 	// FinishLink answers finishLink for the link startLink made, as the phone scanning it would; an error is
 	// signal-cli's refusal, with its message. Unset, finishLink fails. It's called without the daemon's lock, as the
 	// real call waits for the phone.
-	FinishLink func(uri string) (signalcli.ListedAccount, error)
+	FinishLink func(uri string) (signalcli.LinkedAccount, error)
 	links      int
 	calls      []Call
 	// The next send's timestamp; each send takes the next millisecond.
