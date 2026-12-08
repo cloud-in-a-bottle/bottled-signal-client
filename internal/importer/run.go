@@ -38,8 +38,9 @@ type run struct {
 	progress func(fraction float64, counts Counts)
 	counts   Counts
 
-	sink       *Sink
-	archive    *backup.Archive
+	sink *Sink
+	// Where the backup's attachment files are.
+	files      attachmentSource
 	recipients map[uint64]recipient
 	chats      map[uint64]*Chat
 	names      map[string]string
@@ -47,7 +48,14 @@ type run struct {
 	now        time.Time
 }
 
-func (r *run) importZip(ctx context.Context, zipPath, recoveryKey string) error {
+// attachmentSource decrypts the file of an attachment a backup refers to into w. found is false (with a nil error) if
+// it doesn't have it.
+type attachmentSource interface {
+	WriteAttachment(p *backuppb.FilePointer, w io.Writer) (found bool, err error)
+}
+
+// begin sets up the run, before reading a backup.
+func (r *run) begin(ctx context.Context) error {
 	var err error
 	if r.sink, err = NewSink(ctx, r.m.svc, r.m.st, r.m.broker); err != nil {
 		return err
@@ -57,11 +65,20 @@ func (r *run) importZip(ctx context.Context, zipPath, recoveryKey string) error 
 	r.chats = make(map[uint64]*Chat)
 	r.names = make(map[string]string)
 	r.now = time.Now()
-	if r.archive, err = backup.Open(zipPath); err != nil {
+	return nil
+}
+
+func (r *run) importZip(ctx context.Context, zipPath, recoveryKey string) error {
+	if err := r.begin(ctx); err != nil {
 		return err
 	}
-	defer r.archive.Close()
-	frames, err := r.archive.Frames(recoveryKey, func(f float64) { r.fraction = f })
+	archive, err := backup.Open(zipPath)
+	if err != nil {
+		return err
+	}
+	defer archive.Close()
+	r.files = archive
+	frames, err := archive.Frames(recoveryKey, func(f float64) { r.fraction = f })
 	if err != nil {
 		return err
 	}
@@ -70,6 +87,26 @@ func (r *run) importZip(ctx context.Context, zipPath, recoveryKey string) error 
 		// Its sent messages would show as this account's, and its chats as this account's chats.
 		return userError{errors.New("this backup is from a different Signal account than the one registered here")}
 	}
+	return r.importFrames(ctx, frames)
+}
+
+// importTransfer imports a link-and-sync transfer archive, decrypted with the key the phone sent while linking. Its
+// attachments are on Signal's CDN.
+func (r *run) importTransfer(ctx context.Context, path string, key []byte, files attachmentSource) error {
+	if err := r.begin(ctx); err != nil {
+		return err
+	}
+	r.files = files
+	// The archive is encrypted for this account's ACI: one for another account doesn't open.
+	frames, err := backup.OpenTransferArchive(path, key, uuid.MustParse(r.sink.Self), func(f float64) { r.fraction = f })
+	if err != nil {
+		return err
+	}
+	defer frames.Close()
+	return r.importFrames(ctx, frames)
+}
+
+func (r *run) importFrames(ctx context.Context, frames *backup.FrameReader) error {
 	info := frames.Info()
 	zerolog.Ctx(ctx).Info().Str("app_version", info.GetCurrentAppVersion()).
 		Time("made_at", time.UnixMilli(int64(info.GetBackupTimeMs()))).Msg("Importing backup")
@@ -96,7 +133,7 @@ func (r *run) importZip(ctx context.Context, zipPath, recoveryKey string) error 
 		}
 	}
 	for _, c := range r.chats {
-		if err = r.sink.Flush(ctx, c); err != nil {
+		if err := r.sink.Flush(ctx, c); err != nil {
 			return err
 		}
 	}

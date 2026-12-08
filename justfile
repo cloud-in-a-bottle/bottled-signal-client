@@ -11,7 +11,7 @@ setup:
     uv run playwright install chromium
 
 # Run the app locally on http://localhost:8080, with its data in ./dev-data. Needs SIGNAL_CLI_BIN: a signal-cli native
-# binary (https://github.com/AsamK/signal-cli/releases).
+# binary (https://github.com/cloud-in-a-bottle/signal-cli/releases).
 run:
     mkdir -p dev-data/data dev-data/temp dev-data/sqlite
     OPENHOST_APP_DATA_DIR=dev-data/data OPENHOST_APP_TEMP_DIR=dev-data/temp OPENHOST_SQLITE_MAIN=dev-data/sqlite/main.db \

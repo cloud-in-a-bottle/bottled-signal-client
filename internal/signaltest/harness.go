@@ -68,7 +68,7 @@ func New(t *testing.T) *Harness {
 // NewLinked is New, with signal-cli a device linked to the account's phone rather than its primary device.
 func NewLinked(t *testing.T) *Harness {
 	h := Start(t)
-	h.WriteAccountFile(3)
+	h.WriteAccountFile(LinkedDeviceID)
 	h.LogIn()
 	return h
 }

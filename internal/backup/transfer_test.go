@@ -25,7 +25,7 @@ func TestTransferArchiveRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	r, err := OpenTransferArchive(path, key, aci)
+	r, err := OpenTransferArchive(path, key, aci, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,10 +42,10 @@ func TestTransferArchiveRoundTrip(t *testing.T) {
 	}
 
 	// The backup ID comes from the ACI, so another account's device can't read it, nor can another key.
-	if _, err = OpenTransferArchive(path, key, [16]byte{4}); err == nil {
+	if _, err = OpenTransferArchive(path, key, [16]byte{4}, nil); err == nil {
 		t.Fatal("opened with another ACI")
 	}
-	if _, err = OpenTransferArchive(path, bytes.Repeat([]byte{8}, 32), aci); err == nil {
+	if _, err = OpenTransferArchive(path, bytes.Repeat([]byte{8}, 32), aci, nil); err == nil {
 		t.Fatal("opened with another key")
 	}
 }

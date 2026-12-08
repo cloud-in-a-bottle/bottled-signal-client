@@ -19,6 +19,7 @@ export function settingsSection({ api, on }) {
       role.textContent = "Linked to ";
       section.append(el("p", { class: "hint" }, "This server is a linked device: your phone is the primary device, "
         + "where the PIN and linked devices are managed. Unlinking this server on the phone signs it out."));
+      section.append(historyStatus(api, on));
       return;
     }
     primaryOnly.append(...primarySettings(api, on));
@@ -58,6 +59,39 @@ function primarySettings(api, on) {
         + "unavailable."),
       linkBox),
   ];
+}
+
+// historyStatus shows receiving the history the phone transfers when it links this server.
+function historyStatus(api, on) {
+  const p = el("p", { hidden: true });
+  const show = (s) => {
+    const text = historyText(s);
+    p.hidden = !text;
+    p.className = s.state === "failed" ? "error" : "hint";
+    p.textContent = text;
+  };
+  on("history", show);
+  api("GET", "/api/history").then(show, () => {});
+  return p;
+}
+
+function historyText(s) {
+  switch (s.state) {
+    case "waiting":
+      return "Waiting for your phone to send your message history… (it sends the attachments first, which can take "
+        + "a while)";
+    case "downloading":
+      return "Downloading your message history…";
+    case "importing":
+      return "Bringing in your message history…";
+    case "done":
+      return `Your message history is here: ${s.counts.messages} messages and ${s.counts.attachments} attachments.`;
+    case "skipped":
+      return `No message history was transferred: ${s.error}. You can import a backup from your phone instead.`;
+    case "failed":
+      return `Couldn't bring in your message history: ${s.error}. You can import a backup from your phone instead.`;
+  }
+  return "";
 }
 
 // linkProgress describes sending a newly linked device its history.

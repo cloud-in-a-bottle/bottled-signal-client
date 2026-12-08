@@ -68,7 +68,10 @@ def test_linking_shows_a_qr_code(stack: OpenhostStack, page: Page) -> None:
     expect(qr).to_be_visible()
     page.wait_for_function("img => img.complete && img.naturalWidth > 0", arg=qr.element_handle())
     step = stack.owner_session.get(f"{stack.url}/api/state").json()["login_step"]
-    assert step["display_and_wait"]["data"].startswith("sgnl://linkdevice?")
+    link = step["display_and_wait"]["data"]
+    assert link.startswith("sgnl://linkdevice?")
+    # The fork of signal-cli advertises link and sync, so the phone offers to transfer the history.
+    assert "backup5" in link
     page.get_by_role("button", name="Cancel").click()
     expect(page.get_by_role("heading", name="Log in to Signal")).to_be_visible()
 

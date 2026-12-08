@@ -13,13 +13,16 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 
 FROM docker.io/library/debian:trixie-slim
 
-# signal-cli's native (GraalVM) build: a single binary needing only glibc >= 2.34 and zlib.
-ARG SIGNAL_CLI_VERSION=0.14.9
-ARG SIGNAL_CLI_SHA256=a8fab78b5e8053abf3db5725272957ad11d1745b9a16848ddb2ace4743dfa5d5
+# signal-cli's native (GraalVM) build, from cloud-in-a-bottle's fork (its FORK.md lists the changes): a single binary
+# needing only glibc >= 2.34 and zlib. SIGNAL_CLI_RELEASE is the fork's release tag, SIGNAL_CLI_VERSION upstream's
+# version it's built on.
+ARG SIGNAL_CLI_RELEASE=v0.14.11-bottled.1
+ARG SIGNAL_CLI_VERSION=0.14.11
+ARG SIGNAL_CLI_SHA256=103070e97491fced34adecc87771942b1d3205d6043e18fa9ba7a3595eb62821
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates tzdata curl \
     && curl -fsSL -o /tmp/signal-cli.tar.gz \
-        "https://github.com/AsamK/signal-cli/releases/download/v${SIGNAL_CLI_VERSION}/signal-cli-${SIGNAL_CLI_VERSION}-Linux-native.tar.gz" \
+        "https://github.com/cloud-in-a-bottle/signal-cli/releases/download/${SIGNAL_CLI_RELEASE}/signal-cli-${SIGNAL_CLI_VERSION}-Linux-native.tar.gz" \
     && echo "${SIGNAL_CLI_SHA256}  /tmp/signal-cli.tar.gz" | sha256sum -c - \
     && tar -xzf /tmp/signal-cli.tar.gz -C /usr/local/bin signal-cli \
     && rm /tmp/signal-cli.tar.gz \

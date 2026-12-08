@@ -27,6 +27,9 @@ type Connector struct {
 	DataDir string
 	// Where outgoing attachments are written for signal-cli to read.
 	TempDir string
+	// OnHistoryKey, if set, is called when signal-cli has been linked to the account (by number) with link and
+	// sync: the phone sent key for the message history it's about to transfer.
+	OnHistoryKey func(number string, key []byte)
 
 	// Logins in progress; the daemon may only have one registration pending per number.
 	loginMu sync.Mutex

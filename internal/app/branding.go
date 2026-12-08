@@ -33,7 +33,7 @@ var Branding = web.Branding{
 	IdentifierLabel:       "Phone number",
 	IdentifierPlaceholder: "Phone number, eg +1 555 123 4567",
 	Extensions: []web.Extension{
-		{Module: "account.js", Events: []string{}},
+		{Module: "account.js", Events: []string{"link", "history"}},
 		{Module: "import.js", Events: []string{"import"}},
 		{Module: "export.js", Events: []string{"export"}},
 	},

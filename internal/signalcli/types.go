@@ -1,6 +1,6 @@
 package signalcli
 
-// The shapes of signal-cli's JSON output, as of 0.14.9 (src/main/java/org/asamk/signal/json). Fields signal-cli marks
+// The shapes of signal-cli's JSON output, as of 0.14.11 (src/main/java/org/asamk/signal/json). Fields signal-cli marks
 // deprecated (eg "source", "author") are left out in favour of their Number/Uuid replacements.
 
 import "encoding/json"

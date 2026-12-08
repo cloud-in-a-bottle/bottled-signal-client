@@ -1,18 +1,14 @@
 package linking
 
 import (
-	"bytes"
-	"encoding/base64"
 	"errors"
 	"io"
-	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
-	"golang.org/x/crypto/curve25519"
 	"google.golang.org/protobuf/encoding/protowire"
 
 	"github.com/cloud-in-a-bottle/bottled-signal-client/internal/backup"
@@ -65,14 +61,6 @@ func newManager(t *testing.T, h *signaltest.Harness, srv *signaltest.Server) *Ma
 	return m
 }
 
-// deviceLink is the link a new device shows, and its provisioning private key.
-func deviceLink(capabilities string) (string, []byte) {
-	private := bytes.Repeat([]byte{42}, 32)
-	public, _ := curve25519.X25519(private, curve25519.Basepoint)
-	key := base64.StdEncoding.EncodeToString(append([]byte{5}, public...))
-	return "sgnl://linkdevice?uuid=the-address&pub_key=" + url.QueryEscape(key) + "&capabilities=" + capabilities, private
-}
-
 func waitUntilFinished(t *testing.T, h *signaltest.Harness, m *Manager) Status {
 	t.Helper()
 	h.Eventually("the linked device's history", func() bool { return !m.Status().busy() })
@@ -86,7 +74,7 @@ func TestLinkAndSync(t *testing.T) {
 	srv := signaltest.NewServer(t)
 	m := newManager(t, h, srv)
 
-	link, private := deviceLink("nopni2,backup5")
+	link, private := signaltest.DeviceLink("nopni2,backup5")
 	if err := m.Link(h.Ctx, link); err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +115,7 @@ func TestLinkAndSync(t *testing.T) {
 	if err := os.WriteFile(path, srv.Upload(transfers[0].TransferArchive.Key), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	r, err := backup.OpenTransferArchive(path, key, uuid.MustParse(signaltest.SelfACI))
+	r, err := backup.OpenTransferArchive(path, key, uuid.MustParse(signaltest.SelfACI), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +154,7 @@ func TestLinkWithoutHistory(t *testing.T) {
 	h := signaltest.New(t)
 	srv := signaltest.NewServer(t)
 	m := newManager(t, h, srv)
-	link, _ := deviceLink("nopni2")
+	link, _ := signaltest.DeviceLink("nopni2")
 	if err := m.Link(h.Ctx, link); err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +170,7 @@ func TestLinkFailureLetsTheDeviceStartWithoutHistory(t *testing.T) {
 	srv := signaltest.NewServer(t)
 	srv.FailUploads = true
 	m := newManager(t, h, srv)
-	link, _ := deviceLink("backup5")
+	link, _ := signaltest.DeviceLink("backup5")
 	if err := m.Link(h.Ctx, link); err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +192,7 @@ func TestLinkRefusals(t *testing.T) {
 		t.Fatalf("an incomplete link: %v", err)
 	}
 	// Without signal-cli's account files there are no keys to link with.
-	link, _ := deviceLink("backup5")
+	link, _ := signaltest.DeviceLink("backup5")
 	if err := m.Link(h.Ctx, link); err == nil || m.Status().State != StateIdle {
 		t.Fatalf("linking without the keys: %v, %+v", err, m.Status())
 	}
@@ -215,7 +203,7 @@ func TestLinkedServerDoesntLinkDevices(t *testing.T) {
 	h := signaltest.NewLinked(t)
 	m := newManager(t, h, signaltest.NewServer(t))
 	for _, capabilities := range []string{"", "backup5"} {
-		uri, _ := deviceLink(capabilities)
+		uri, _ := signaltest.DeviceLink(capabilities)
 		if err := m.Link(h.Ctx, uri); !errors.Is(err, ErrLinked) {
 			t.Fatalf("linking a device (capabilities %q) from a linked server: %v", capabilities, err)
 		}

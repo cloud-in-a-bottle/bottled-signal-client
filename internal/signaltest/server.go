@@ -10,11 +10,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/curve25519"
 	"golang.org/x/crypto/hkdf"
@@ -25,7 +29,8 @@ import (
 const Password = "signal-cli's password"
 
 // Server is a fake of Signal's API server and CDN, for linking devices: it plays the new device's side too, linking it
-// (as device 2) as soon as it's sent a provisioning message.
+// (as device 2) as soon as it's sent a provisioning message. The new device can sign in too (with the account's
+// password), to wait for its transfer archive and download it.
 type Server struct {
 	t   *testing.T
 	srv *httptest.Server
@@ -49,9 +54,9 @@ type TransferArchiveRequest struct {
 	DestinationDeviceID             int `json:"destinationDeviceId"`
 	DestinationDeviceRegistrationID int `json:"destinationDeviceRegistrationId"`
 	TransferArchive                 struct {
-		CDN   int    `json:"cdn"`
-		Key   string `json:"key"`
-		Error string `json:"error"`
+		CDN   int    `json:"cdn,omitempty"`
+		Key   string `json:"key,omitempty"`
+		Error string `json:"error,omitempty"`
 	} `json:"transferArchive"`
 }
 
@@ -105,6 +110,17 @@ func NewServer(t *testing.T) *Server {
 		})
 	}))
 	mux.HandleFunc("POST /tus", s.tusUpload)
+	mux.HandleFunc("GET /attachments/{key}", func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		data, ok := s.Uploads[r.PathValue("key")]
+		s.mu.Unlock()
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write(data)
+	})
+	mux.HandleFunc("GET /v1/devices/transfer_archive", s.linkedAuth(s.waitForTransferArchive))
 	mux.HandleFunc("PUT /v1/devices/transfer_archive", s.auth(func(w http.ResponseWriter, r *http.Request) {
 		var req TransferArchiveRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -135,14 +151,58 @@ func writeJSON(w http.ResponseWriter, v any) {
 }
 
 func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
+	return s.authAs(PrimaryDeviceID, next)
+}
+
+// linkedAuth is auth, for the linked device.
+func (s *Server) linkedAuth(next http.HandlerFunc) http.HandlerFunc {
+	return s.authAs(LinkedDeviceID, next)
+}
+
+func (s *Server) authAs(deviceID int, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		user, pass, ok := r.BasicAuth()
-		if !ok || user != SelfACI+".1" || pass != Password {
+		if !ok || user != fmt.Sprintf("%s.%d", SelfACI, deviceID) || pass != Password {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
 		next(w, r)
 	}
+}
+
+// waitForTransferArchive answers the linked device with the transfer archive (or error) it was last sent, waiting a
+// little for one if there's none yet.
+func (s *Server) waitForTransferArchive(w http.ResponseWriter, r *http.Request) {
+	deadline := time.Now().Add(time.Second)
+	for {
+		s.mu.Lock()
+		var found *TransferArchiveRequest
+		for i := range s.TransferArchives {
+			if s.TransferArchives[i].DestinationDeviceID == LinkedDeviceID {
+				found = &s.TransferArchives[i]
+			}
+		}
+		s.mu.Unlock()
+		if found != nil {
+			writeJSON(w, found.TransferArchive)
+			return
+		}
+		if time.Now().After(deadline) || r.Context().Err() != nil {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// SendTransferArchive tells the linked device where its archive is, or that there won't be one (with an error), as
+// the primary device does.
+func (s *Server) SendTransferArchive(cdn int, key, transferError string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	req := TransferArchiveRequest{DestinationDeviceID: LinkedDeviceID, DestinationDeviceRegistrationID: LinkedDeviceRegistrationID}
+	req.TransferArchive.CDN, req.TransferArchive.Key, req.TransferArchive.Error = cdn, key, transferError
+	s.TransferArchives = append(s.TransferArchives, req)
 }
 
 // tusUpload is TUS creation-with-upload, checking the upload credentials and checksum.
@@ -172,6 +232,36 @@ func (s *Server) tusUpload(w http.ResponseWriter, r *http.Request) {
 	s.Uploads[string(key)] = data
 	w.Header().Set("Upload-Offset", fmt.Sprint(len(data)))
 	w.WriteHeader(http.StatusCreated)
+}
+
+// DeviceLink is the link a new device shows (at the provisioning address "the-address"), and its provisioning private
+// key.
+func DeviceLink(capabilities string) (string, []byte) {
+	private := bytes.Repeat([]byte{42}, 32)
+	public, _ := curve25519.X25519(private, curve25519.Basepoint)
+	key := base64.StdEncoding.EncodeToString(append([]byte{5}, public...))
+	return "sgnl://linkdevice?uuid=the-address&pub_key=" + url.QueryEscape(key) + "&capabilities=" + capabilities, private
+}
+
+// PutFile puts a file on the CDN, as if uploaded with the key.
+func (s *Server) PutFile(key string, data []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Uploads[key] = data
+}
+
+// DeleteFile takes a file off the CDN, as it does after a few weeks.
+func (s *Server) DeleteFile(key string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.Uploads, key)
+}
+
+// UploadKeys are the CDN keys of what's on the CDN.
+func (s *Server) UploadKeys() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Collect(maps.Keys(s.Uploads))
 }
 
 // Upload is what was uploaded with the CDN key.

@@ -41,10 +41,14 @@ lost or offline for weeks, at the cost of the phone no longer being the primary.
 
 1. **Link.** Open the app and choose *Link to your phone*. On the phone, open Signal › Settings › Linked devices ›
    *Link new device* and scan the QR code (a new one is shown every two minutes until it's scanned). The server gets
-   contacts and groups, and everything from then on, but no past messages.
-2. **Import history**, as for a primary (step 4 above), from an on-device backup made on the phone.
+   contacts and groups, and everything from then on.
+2. **Transfer history.** When the phone offers to transfer your message history, accept. The phone uploads the
+   attachments, then an archive of the history; the server waits for it (settings show how far it's got), downloads it
+   and imports it. What the phone's transfer leaves out (Signal's apps send recent history, and the attachments they
+   had time to upload) can be brought in by importing a backup, as for a primary (step 4 above).
 
-Settings here only have what a linked device can do: the profile name, and importing. The PIN and linked devices are
+Settings here only have what a linked device can do: the profile name, the history transfer's progress, and
+importing. The PIN and linked devices are
 managed on the phone, and *Move history to a phone* isn't offered, as the phone has it all already. Unlinking the server
 on the phone signs it out.
 
@@ -62,12 +66,16 @@ can only be a linked device; signal-cli can be either. What's here:
 
 - `internal/signalcli/`: runs `signal-cli daemon` (multi-account mode, so registering works before there's an account;
   `--receive-mode on-connection`, so messages stay queued on Signal's servers while the bridge isn't listening), and
-  talks to its HTTP JSON-RPC API and event stream. Registering goes through the CLI, as the native 0.14.9 build can't
-  read the JSON-RPC `register` parameters.
+  talks to its HTTP JSON-RPC API and event stream. Registering goes through the CLI, as the native build couldn't read
+  the JSON-RPC `register` parameters before 0.14.10.
+- signal-cli itself is [cloud-in-a-bottle's fork](https://github.com/cloud-in-a-bottle/signal-cli) (see its
+  `FORK.md`), built by its CI: upstream's release, plus advertising link and sync when linking, with `finishLink`
+  returning the key the phone sends for the history it transfers.
 - `internal/connector/`: the bridgev2 network connector. Its login flows are registering, linking (signal-cli's
   `startLink`/`finishLink`, with the link shown as a QR code), and *existing*, which takes over an account signal-cli
   already has. Which device signal-cli is (1 is the primary) is read from its account file at login, and kept with the
-  login, so the app can leave out what only a primary can do. Incoming envelopes become the bridge's remote events, and
+  login, so the app can leave out what only a primary can do. A link that came with a history key hands it to
+  `internal/history`. Incoming envelopes become the bridge's remote events, and
   what the UI does becomes signal-cli calls. IDs follow mautrix-signal: people by ACI, chats by the other person's ACI
   or the group ID, messages by author and sent timestamp (an edited message takes its latest edit's).
 - `internal/msgconv/`: Signal message content (text with mentions and styles, attachments, stickers, quotes, ...)
@@ -87,6 +95,9 @@ can only be a linked device; signal-cli can be either. What's here:
   then an archive of the history (the exporter's backup frames, encrypted with that key) and the attachments in it, on
   Signal's CDN. `internal/signalserver/` is the part of Signal's API that takes: provisioning, uploads, the device's
   transfer archive.
+- `internal/history/`: receives the history a phone transfers when it links this server: waits for the phone to upload
+  the archive (`GET /v1/devices/transfer_archive`, as signal-cli's device), downloads it, and imports it through the
+  importer, with its attachments from Signal's CDN.
 - `internal/account/`: settings for the account itself (profile name, PIN, linked devices, decoding a device link's QR
   code from a picture).
 - `internal/legacy/`: brings over the history of the Python version of this app, which kept its own tables in the
@@ -109,8 +120,8 @@ media is removed once viewed, and edits keep their history.
 - Linked devices get the history as it's stored here, so what the exporter leaves out (update notices, text styles
   and mentions) they don't get either. Their attachments are on Signal's CDN, which keeps files for a few weeks: one the
   device hasn't downloaded by then is gone from it (the copy here stays).
-- No message-history transfer to this server when it's linked to a phone: it starts with an empty history.
-  (signal-cli doesn't receive Signal's "link and sync".) Import a backup from the phone instead.
+- A transfer that doesn't arrive, or was interrupted (the key to decrypt it is only kept in memory, so a restart while
+  waiting loses it), can't be resumed: import a backup from the phone instead.
 - A linked device that doesn't connect for about a month is unlinked by Signal.
 - Legacy Android `.backup` files (30-digit passphrase) aren't imported; use an on-device backup instead.
 - Cloud (Signal-hosted) backups can't be imported; they need Signal's servers to decrypt.
@@ -129,7 +140,8 @@ just check   # gofmt, go vet, ruff
 ```
 
 Go builds need `-tags sqlite_fts5` (FTS5 for search); the justfile sets `GOFLAGS` for that. Running outside a container
-needs `SIGNAL_CLI_BIN`: a signal-cli native binary, from its [releases](https://github.com/AsamK/signal-cli/releases).
+needs `SIGNAL_CLI_BIN`: a signal-cli native binary, from the fork's
+[releases](https://github.com/cloud-in-a-bottle/signal-cli/releases).
 
 The Go tests run the real core (bridge, store) and this app's connector against a fake signal-cli daemon
 (`internal/signaltest`): incoming envelopes, sending, receipts, edits, reactions, attachments, groups, view-once media,

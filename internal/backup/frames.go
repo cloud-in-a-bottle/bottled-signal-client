@@ -96,8 +96,8 @@ func (a *Archive) Frames(recoveryKey string, progress func(float64)) (*FrameRead
 }
 
 // OpenTransferArchive verifies and decrypts a link-and-sync transfer archive (see TransferArchiveWriter), as the
-// linked device does.
-func OpenTransferArchive(path string, key []byte, aci [16]byte) (*FrameReader, error) {
+// linked device does. progress, if not nil, gets how far through it reading is, 0 to 1.
+func OpenTransferArchive(path string, key []byte, aci [16]byte, progress func(float64)) (*FrameReader, error) {
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, err
@@ -108,7 +108,7 @@ func OpenTransferArchive(path string, key []byte, aci [16]byte) (*FrameReader, e
 	if err = verifyMAC(open, info.Size(), hmacKey); err != nil {
 		return nil, err
 	}
-	return readMain(open, info.Size(), key, backupID, nil)
+	return readMain(open, info.Size(), key, backupID, progress)
 }
 
 // readMain streams a main file whose MAC has been checked.

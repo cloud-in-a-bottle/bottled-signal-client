@@ -202,7 +202,7 @@ func (r *run) fillText(ctx context.Context, m *msgconv.Message, s *backuppb.Stan
 	m.Body = s.GetText().GetBody()
 	if s.GetLongText() != nil {
 		var buf bytes.Buffer
-		found, err := r.archive.WriteAttachment(s.GetLongText(), &buf)
+		found, err := r.files.WriteAttachment(s.GetLongText(), &buf)
 		if err != nil {
 			zerolog.Ctx(ctx).Warn().Err(err).Msg("Couldn't read a long message's full text; keeping its start")
 		} else if found {
@@ -236,7 +236,7 @@ func (r *run) attachment(ctx context.Context, p *backuppb.FilePointer, voice boo
 		a.ContentType = "application/octet-stream"
 	}
 	sha, err := r.m.fs.PutStream(func(w io.Writer) error {
-		found, err := r.archive.WriteAttachment(p, w)
+		found, err := r.files.WriteAttachment(p, w)
 		if err == nil && !found {
 			return errNotInBackup
 		}

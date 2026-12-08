@@ -142,6 +142,26 @@ func IsPrimary(dataDir, number string) (bool, error) {
 	return account.DeviceID == 1, nil
 }
 
+// DeviceCredentials are what signal-cli's device of the account signs in to Signal's servers with.
+type DeviceCredentials struct {
+	ACI      string
+	DeviceID int
+	Password string
+}
+
+// ReadDeviceCredentials reads signal-cli's device credentials from its storage.
+func ReadDeviceCredentials(dataDir, number string) (DeviceCredentials, error) {
+	account, err := readAccountFile(dataDir, number)
+	if err != nil {
+		return DeviceCredentials{}, err
+	}
+	creds := DeviceCredentials{ACI: account.ACIAccountData.ServiceID, DeviceID: account.DeviceID, Password: account.Password}
+	if creds.ACI == "" || creds.DeviceID < 1 || creds.Password == "" {
+		return DeviceCredentials{}, fmt.Errorf("signal-cli's account file for %s has no ACI, device ID or password", number)
+	}
+	return creds, nil
+}
+
 // ReadSecrets reads the account's keys from signal-cli's own storage.
 func ReadSecrets(dataDir, number string) (Secrets, error) {
 	account, err := readAccountFile(dataDir, number)
