@@ -1,5 +1,5 @@
 // Package account is the settings for the Signal account itself: its profile name, its PIN, and the devices linked
-// to it.
+// to it. (Linking a device is the linking package's.)
 package account
 
 import (
@@ -38,7 +38,6 @@ func Routes(srv *web.Server, svc *bridge.Service, rpc *signalcli.Client) {
 	srv.Handle("POST /api/account/profile", h.profile)
 	srv.Handle("POST /api/account/pin", h.pin)
 	srv.Handle("GET /api/account/devices", h.devices)
-	srv.Handle("POST /api/account/devices", h.link)
 	srv.Handle("DELETE /api/account/devices/{id}", h.unlink)
 	srv.Handle("POST /api/account/devices/decode-qr", h.decodeQR)
 }
@@ -154,30 +153,6 @@ func (h *handlers) devices(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	web.WriteJSON(w, linked)
-}
-
-func (h *handlers) link(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		URI string `json:"uri"`
-	}
-	if err := web.ReadJSON(r, &req); err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	uri := strings.TrimSpace(req.URI)
-	if !strings.HasPrefix(uri, linkPrefix) {
-		h.fail(w, r, web.BadRequest("that isn't a Signal device link (sgnl://linkdevice?…)"))
-		return
-	}
-	cl, err := h.client(r.Context())
-	if err == nil {
-		err = cl.Account().AddDevice(r.Context(), uri)
-	}
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *handlers) unlink(w http.ResponseWriter, r *http.Request) {

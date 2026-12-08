@@ -21,17 +21,42 @@ import (
 // Writer writes a SignalBackups folder (one snapshot plus files/) that a phone can restore with the account's
 // recovery key, in the layout the Signal apps produce.
 type Writer struct {
+	*mainWriter
 	root     string
 	snapshot string
 	files    string
 	bk       []byte
 	backupID []byte
+}
 
-	mainPath string
-	out      *os.File
-	enc      *cbcWriter
-	gz       *gzip.Writer
-	buf      *bufio.Writer
+// mainWriter writes a main file: `IV ‖ AES-256-CBC(gzip(varint-delimited frames)) ‖ HMAC`, the backup info first.
+// It's written to path.partial, and renamed to path when it's complete.
+type mainWriter struct {
+	path string
+	out  *os.File
+	enc  *cbcWriter
+	gz   *gzip.Writer
+	buf  *bufio.Writer
+}
+
+func newMainWriter(path string, bk, backupID []byte, info *backuppb.BackupInfo) (*mainWriter, error) {
+	hmacKey, aesKey := messageBackupKeys(bk, backupID)
+	w := &mainWriter{path: path}
+	var err error
+	if w.out, err = os.Create(path + ".partial"); err != nil {
+		return nil, err
+	}
+	if w.enc, err = newCBCWriter(w.out, aesKey, hmacKey); err != nil {
+		_ = w.out.Close()
+		return nil, err
+	}
+	w.gz = gzip.NewWriter(w.enc)
+	w.buf = bufio.NewWriterSize(w.gz, chunk)
+	if err = w.writeRecord(info); err != nil {
+		_ = w.out.Close()
+		return nil, err
+	}
+	return w, nil
 }
 
 // NewWriter creates dir/SignalBackups/signal-backup-<UTC time>/ and dir/SignalBackups/files/, and writes info as the
@@ -54,19 +79,7 @@ func NewWriter(dir, recoveryKey string, aci [16]byte, info *backuppb.BackupInfo,
 			return nil, err
 		}
 	}
-	hmacKey, aesKey := messageBackupKeys(w.bk, w.backupID)
-	w.mainPath = filepath.Join(w.snapshot, "main")
-	if w.out, err = os.Create(w.mainPath + ".partial"); err != nil {
-		return nil, err
-	}
-	if w.enc, err = newCBCWriter(w.out, aesKey, hmacKey); err != nil {
-		_ = w.out.Close()
-		return nil, err
-	}
-	w.gz = gzip.NewWriter(w.enc)
-	w.buf = bufio.NewWriterSize(w.gz, chunk)
-	if err = w.writeRecord(info); err != nil {
-		_ = w.out.Close()
+	if w.mainWriter, err = newMainWriter(filepath.Join(w.snapshot, "main"), w.bk, w.backupID, info); err != nil {
 		return nil, err
 	}
 	return w, nil
@@ -76,7 +89,7 @@ func (w *Writer) BackupDir() string {
 	return w.root
 }
 
-func (w *Writer) writeRecord(m proto.Message) error {
+func (w *mainWriter) writeRecord(m proto.Message) error {
 	data, err := proto.Marshal(m)
 	if err != nil {
 		return err
@@ -88,7 +101,7 @@ func (w *Writer) writeRecord(m proto.Message) error {
 	return err
 }
 
-func (w *Writer) WriteFrame(f *backuppb.Frame) error {
+func (w *mainWriter) WriteFrame(f *backuppb.Frame) error {
 	return w.writeRecord(f)
 }
 
@@ -145,6 +158,14 @@ func (w *Writer) AddAttachment(src io.Reader) (*backuppb.FilePointer_LocatorInfo
 
 // Close finishes the main file (compressing, encrypting and MACing the rest) and writes the metadata.
 func (w *Writer) Close() error {
+	if err := w.mainWriter.close(); err != nil {
+		return err
+	}
+	return w.writeMetadata()
+}
+
+// close finishes the file: compresses, encrypts and MACs the rest.
+func (w *mainWriter) close() error {
 	err := w.buf.Flush()
 	if err == nil {
 		err = w.gz.Close()
@@ -158,10 +179,7 @@ func (w *Writer) Close() error {
 	if err = errors.Join(err, w.out.Close()); err != nil {
 		return err
 	}
-	if err = os.Rename(w.mainPath+".partial", w.mainPath); err != nil {
-		return err
-	}
-	return w.writeMetadata()
+	return os.Rename(w.path+".partial", w.path)
 }
 
 func (w *Writer) writeMetadata() error {
@@ -181,4 +199,29 @@ func (w *Writer) writeMetadata() error {
 		return err
 	}
 	return os.WriteFile(filepath.Join(w.snapshot, "metadata"), data, 0o600)
+}
+
+// TransferArchiveWriter writes a link-and-sync transfer archive: the history a newly linked device restores, a main
+// file on its own, encrypted with the key the device was sent while linking rather than one derived from the recovery
+// key (Signal-Android's EncryptedBackupWriter.createForLocalOrLinking). Its attachments are on Signal's CDN.
+type TransferArchiveWriter struct {
+	*mainWriter
+}
+
+// NewTransferArchiveWriter writes the archive at path, with info as its first frame. key is the 32-byte ephemeral
+// backup key; the backup ID is derived from it and the account's ACI, as for any backup.
+func NewTransferArchiveWriter(path string, key []byte, aci [16]byte, info *backuppb.BackupInfo) (*TransferArchiveWriter, error) {
+	if len(key) != 32 {
+		return nil, fmt.Errorf("a transfer archive key is 32 bytes, not %d", len(key))
+	}
+	w, err := newMainWriter(path, key, backupIDFromACI(key, aci), info)
+	if err != nil {
+		return nil, err
+	}
+	return &TransferArchiveWriter{w}, nil
+}
+
+// Close finishes the archive.
+func (w *TransferArchiveWriter) Close() error {
+	return w.close()
 }

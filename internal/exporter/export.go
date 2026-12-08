@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -44,14 +45,25 @@ type Counts struct {
 	Attachments int `json:"attachments"`
 }
 
-// export writes the store as a backup a phone can restore with the account's recovery key.
+// frameWriter is where an export's frames go: a local backup's main file, or a transfer archive.
+type frameWriter interface {
+	WriteFrame(*backuppb.Frame) error
+}
+
+// export writes the store as a backup: one a phone can restore with the account's recovery key, or the transfer
+// archive a newly linked device restores.
 type export struct {
-	m        *Manager
-	secrets  signalcli.Secrets
-	w        *backup.Writer
-	now      time.Time
-	progress func(Counts)
-	counts   Counts
+	m       *Manager
+	secrets signalcli.Secrets
+	out     frameWriter
+	// attachment stores an attachment's file where this export keeps them and returns its locator, or nil if the
+	// backup won't have it.
+	attachment func(ctx context.Context, a store.ExportAttachment) (*backuppb.FilePointer_LocatorInfo, error)
+	// Disappearing messages with less time left than this are left out.
+	minExpiryLeft time.Duration
+	now           time.Time
+	progress      func(Counts)
+	counts        Counts
 
 	// Backup recipient IDs, by ACI (people) and by conversation ID (each chat's recipient).
 	people map[string]uint64
@@ -65,19 +77,49 @@ type exportChat struct {
 	members []string
 }
 
+// run writes a local backup in dir, returning its SignalBackups folder.
 func (e *export) run(ctx context.Context, dir string) (string, error) {
+	cl, aci, info, err := e.begin(ctx)
+	if err != nil {
+		return "", err
+	}
+	w, err := backup.NewWriter(dir, e.secrets.RecoveryKey, aci, info, e.now)
+	if err != nil {
+		return "", err
+	}
+	e.out, e.minExpiryLeft = w, minExpiryLeft
+	e.attachment = func(ctx context.Context, a store.ExportAttachment) (*backuppb.FilePointer_LocatorInfo, error) {
+		f, err := os.Open(e.m.fs.Path(a.FileSHA256))
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		return w.AddAttachment(f)
+	}
+	if err = e.write(ctx, cl); err != nil {
+		_ = w.Close()
+		return "", err
+	}
+	if err = w.Close(); err != nil {
+		return "", err
+	}
+	return w.BackupDir(), nil
+}
+
+// begin reads the account's keys, and makes the backup's first frame.
+func (e *export) begin(ctx context.Context) (*connector.Client, uuid.UUID, *backuppb.BackupInfo, error) {
 	login := e.m.svc.CurrentLogin(ctx)
 	if login == nil {
-		return "", ErrNotLoggedIn
+		return nil, uuid.UUID{}, nil, ErrNotLoggedIn
 	}
 	cl := login.Client.(*connector.Client)
 	var err error
 	if e.secrets, err = signalcli.ReadSecrets(e.m.signalDir, cl.Account().Number); err != nil {
-		return "", err
+		return nil, uuid.UUID{}, nil, err
 	}
 	aci, err := uuid.Parse(e.secrets.ACI)
 	if err != nil {
-		return "", fmt.Errorf("the account's ACI: %w", err)
+		return nil, uuid.UUID{}, nil, fmt.Errorf("the account's ACI: %w", err)
 	}
 	mediaRoot := e.secrets.MediaRootBackupKey
 	if mediaRoot == nil {
@@ -88,17 +130,7 @@ func (e *export) run(ctx context.Context, dir string) (string, error) {
 		Version: 1, BackupTimeMs: uint64(e.now.UnixMilli()), MediaRootBackupKey: mediaRoot,
 		CurrentAppVersion: appVersion, FirstAppVersion: appVersion,
 	}
-	if e.w, err = backup.NewWriter(dir, e.secrets.RecoveryKey, aci, info, e.now); err != nil {
-		return "", err
-	}
-	if err = e.write(ctx, cl); err != nil {
-		_ = e.w.Close()
-		return "", err
-	}
-	if err = e.w.Close(); err != nil {
-		return "", err
-	}
-	return e.w.BackupDir(), nil
+	return cl, aci, info, nil
 }
 
 func (e *export) write(ctx context.Context, cl *connector.Client) error {
@@ -129,7 +161,7 @@ func (e *export) write(ctx context.Context, cl *connector.Client) error {
 }
 
 func (e *export) frame(f *backuppb.Frame) error {
-	return e.w.WriteFrame(f)
+	return e.out.WriteFrame(f)
 }
 
 func (e *export) account(name string) *backuppb.AccountData {

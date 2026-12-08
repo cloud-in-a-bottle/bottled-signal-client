@@ -4,10 +4,11 @@ import { el, formatTime, toast } from "/static/ui.js";
 
 const LINK_PREFIX = "sgnl://linkdevice";
 
-export function settingsSection({ api }) {
+export function settingsSection({ api, on }) {
   const devices = el("ul", { class: "devices" });
   const number = el("strong", {}, "…");
   const linkBox = el("div");
+  const progress = el("p", { hidden: true });
   const section = el("section", {},
     el("h3", {}, "Signal account"),
     el("p", {}, "Registered as ", number),
@@ -15,18 +16,47 @@ export function settingsSection({ api }) {
     pinForm(api),
     el("h3", {}, "Linked devices"),
     devices,
+    progress,
     el("details", {},
       el("summary", {}, "Link a device"),
       el("p", { class: "hint" }, "On the phone or computer, choose to link to an existing account so it shows a QR code. "
         + "Then scan it with this device's camera, upload a screenshot of it, or paste its ",
-      el("code", {}, "sgnl://linkdevice"), " link. It gets your contacts and groups, and messages from then on, but not "
-        + "past messages (signal-cli can't transfer them)."),
+      el("code", {}, "sgnl://linkdevice"), " link. It gets your contacts and groups, and messages from then on. If it "
+        + "offers to transfer message history (Signal Desktop, iPads, and phones linked as a second device do), it also "
+        + "gets the history here, with the attachments uploaded newest first for up to 20 minutes; older ones show as "
+        + "unavailable."),
       linkBox));
   api("GET", "/api/account").then((a) => { number.textContent = a.number; }, (err) => { number.textContent = err.message; });
   const refresh = () => listDevices(api, devices);
-  linkOptions(api, linkBox, refresh);
+  const showProgress = (s) => {
+    const text = linkProgress(s);
+    progress.hidden = !text;
+    progress.className = s.state === "failed" ? "error" : "hint";
+    progress.textContent = text;
+    if (s.state === "done" || s.state === "failed") refresh();
+  };
+  linkOptions(api, linkBox, (s) => { showProgress(s); refresh(); });
+  on("link", showProgress);
+  api("GET", "/api/account/devices/link").then(showProgress, () => {});
   refresh();
   return section;
+}
+
+// linkProgress describes sending a newly linked device its history.
+function linkProgress(s) {
+  switch (s.state) {
+    case "waiting":
+      return "Linking: the new device is finishing setting up…";
+    case "attachments":
+      return `Sending the new device its history: uploaded ${s.attachments_uploaded} of ${s.attachments_total} attachments…`;
+    case "archive":
+      return `Sending the new device its history: ${s.counts.messages} messages…`;
+    case "done":
+      return `The new device has its history: ${s.counts.messages} messages and ${s.counts.attachments} attachments.`;
+    case "failed":
+      return `Couldn't send the new device its history, so it starts without it: ${s.error}`;
+  }
+  return "";
 }
 
 function profileForm(api) {
@@ -78,10 +108,11 @@ function linkOptions(api, box, onLinked) {
   const link = async (value) => {
     stopCamera();
     try {
-      await api("POST", "/api/account/devices", { uri: value });
+      const status = await api("POST", "/api/account/devices", { uri: value });
       uri.value = "";
-      toast("Linked. The device finishes setting up on its own screen.");
-      onLinked();
+      toast(status.state === "waiting" ? "Linked. The device gets its history next."
+        : "Linked. The device finishes setting up on its own screen.");
+      onLinked(status);
     } catch (err) { toast(err.message); }
   };
   const decode = (blob) => fetch("/api/account/devices/decode-qr", { method: "POST", body: blob })

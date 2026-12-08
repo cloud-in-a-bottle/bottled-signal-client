@@ -15,8 +15,9 @@ a secondary device. Message history from a phone's on-device backup can be impor
    whose primary lives on a server.
 3. **Link your phone.** On the phone, choose to link to an existing account so it shows a QR code. In settings ›
    *Linked devices*, scan it with a camera, upload a screenshot, or paste the `sgnl://linkdevice?…` link. The phone gets
-   contacts and groups, and everything from then on; it does **not** get past message history (signal-cli doesn't
-   implement Signal's "link and sync" transfer).
+   contacts and groups, and everything from then on. A device that offers to transfer message history while linking
+   (Signal Desktop, iPads, phones linked as a second device) also gets the history stored here, with its attachments:
+   they're uploaded newest first for up to 20 minutes (Signal rate-limits uploads), and older ones show as unavailable.
 4. **Import history.** On the phone, make an on-device backup (Settings › Chats › Backups), zip the `SignalBackups`
    folder, and in settings › *Import history from a backup* upload the zip with the 64-character recovery key. The zip
    goes up in 8MB chunks and an interrupted upload continues where it stopped. Importing is idempotent: messages are
@@ -60,6 +61,11 @@ can only be a linked device. What's here:
 - `internal/exporter/`: writes the store (`store.Store.Export*`) as a backup a phone can restore. It needs the
   account's recovery key, profile key and group master keys, which signal-cli keeps but doesn't expose over JSON-RPC;
   `internal/signalcli/secrets.go` reads them from its storage.
+- `internal/linking/`: links devices. One that can take history is linked here rather than by signal-cli, which can't
+  send the key Signal's "link and sync" needs: it's sent the account's keys (from signal-cli's storage) and a new key,
+  then an archive of the history (the exporter's backup frames, encrypted with that key) and the attachments in it, on
+  Signal's CDN. `internal/signalserver/` is the part of Signal's API that takes: provisioning, uploads, the device's
+  transfer archive.
 - `internal/account/`: settings for the account itself (profile name, PIN, linked devices, decoding a device link's QR
   code from a picture).
 - `internal/legacy/`: brings over the history of the Python version of this app, which kept its own tables in the
@@ -79,9 +85,9 @@ media is removed once viewed, and edits keep their history.
 
 ## limitations
 
-- No message-history transfer to linked devices: a phone linked to this server starts with an empty history. (Signal's
-  "link and sync" needs signal-cli to send a key while linking, which it doesn't support.) The only way to get the
-  history onto a phone is *Move history to a phone*, which makes the phone the primary again.
+- Linked devices get the history as it's stored here, so what the exporter leaves out (update notices, text styles
+  and mentions) they don't get either. Their attachments are on Signal's CDN, which keeps files for a few weeks: one the
+  device hasn't downloaded by then is gone from it (the copy here stays).
 - Legacy Android `.backup` files (30-digit passphrase) aren't imported; use an on-device backup instead.
 - Cloud (Signal-hosted) backups can't be imported; they need Signal's servers to decrypt.
 - Not handled: sending stickers, polls (shown as text), payments, stories, calls (no calling at all; call events from

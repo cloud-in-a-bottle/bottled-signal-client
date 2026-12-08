@@ -3,7 +3,6 @@ package exporter
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -74,7 +73,7 @@ func (e *export) setTimer(item *backuppb.ChatItem, m store.ExportMessage, starte
 		// Read here, at a time this store doesn't keep: count from when it arrived.
 		expiresAt = m.ReceivedAt + timer
 	}
-	if expiresAt != 0 && time.UnixMilli(expiresAt).Sub(e.now) < minExpiryLeft {
+	if expiresAt != 0 && time.UnixMilli(expiresAt).Sub(e.now) < e.minExpiryLeft {
 		return false
 	}
 	item.ExpiresInMs = ptr.Ptr(uint64(timer))
@@ -215,8 +214,8 @@ func (e *export) reactions(m store.ExportMessage) []*backuppb.Reaction {
 	return out
 }
 
-// pointer writes an attachment's file into the backup, encrypted, and describes it. One whose file isn't here gets
-// an empty locator, which marks it unavailable.
+// pointer adds an attachment's file to the backup and describes it. One whose file isn't here (or that the backup
+// can't have) gets an empty locator, which marks it unavailable.
 func (e *export) pointer(ctx context.Context, a store.ExportAttachment) *backuppb.FilePointer {
 	p := &backuppb.FilePointer{LocatorInfo: &backuppb.FilePointer_LocatorInfo{}}
 	if a.ContentType != "" {
@@ -237,15 +236,11 @@ func (e *export) pointer(ctx context.Context, a store.ExportAttachment) *backupp
 	if a.Status != "present" || a.FileSHA256 == "" {
 		return p
 	}
-	f, err := os.Open(e.m.fs.Path(a.FileSHA256))
+	loc, err := e.attachment(ctx, a)
 	if err != nil {
-		zerolog.Ctx(ctx).Warn().Err(err).Msg("Leaving out an attachment whose file is missing")
+		zerolog.Ctx(ctx).Warn().Err(err).Msg("Leaving out an attachment whose file couldn't be added")
 		return p
-	}
-	defer f.Close()
-	loc, err := e.w.AddAttachment(f)
-	if err != nil {
-		zerolog.Ctx(ctx).Err(err).Msg("Failed to write an attachment into the backup")
+	} else if loc == nil {
 		return p
 	}
 	p.LocatorInfo = loc
